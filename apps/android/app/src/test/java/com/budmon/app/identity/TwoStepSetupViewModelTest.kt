@@ -873,4 +873,58 @@ class TwoStepSetupViewModelTest {
     fun `TP-4_52 SETUP_TTL is 15 minutes, as the server's TOTP_SETUP_TTL and the web's SETUP_TTL_MS`() {
         assertEquals(15.minutes, SETUP_TTL)
     }
+
+    // ---- QA Q-7 (HLD J-7, A-100): Start again after an expired setup goes through the step-up ----
+
+    /** Expired after 15 minutes on Scan; from then on twoStepSetup needs a password step-up until confirmed. */
+    private fun TestScope.expiredNeedingStepUp(): Pair<TwoStepSetupViewModel, ConfirmationCoordinator> {
+        var confirmed = false
+        var calls = 0
+        coEvery { repository.twoStepSetup() } answers {
+            calls += 1
+            if (calls > 1 && !confirmed) {
+                throw ApiException(ApiError.Defined("CONFIRMATION_REQUIRED", 403, buildJsonObject { put("factor", "password") }))
+            }
+            secret
+        }
+        coEvery { repository.confirm("violet staircase umbrella", null, null) } answers {
+            confirmed = true
+            Instant.parse("2026-11-15T10:30:00Z")
+        }
+        val (vm, coordinator) = subject()
+        vm.start(false)
+        advanceUntilIdle()
+        time += 15.minutes
+        send(vm, "123456")
+        assertEquals(SetupStep.Expired, vm.state.step)
+        return vm to coordinator
+    }
+
+    @Test
+    fun `TP-4_34x (Q-7) Expired, startAgain answered CONFIRMATION_REQUIRED - the coordinator asks for the password, not the Failed step`() = runTest {
+        val (vm, coordinator) = expiredNeedingStepUp()
+
+        vm.startAgain()
+        advanceUntilIdle()
+
+        assertEquals(ConfirmFactor.Password, coordinator.request.value)
+        assertNotEquals(SetupStep.Failed, vm.state.step)
+        assertNull(vm.state.formError)
+    }
+
+    @Test
+    fun `TP-4_34x (Q-7) Expired, startAgain needing a step-up, the password confirmed - twoStepSetup rerun, step Scan with the secret`() = runTest {
+        val (vm, coordinator) = expiredNeedingStepUp()
+        vm.startAgain()
+        advanceUntilIdle()
+
+        coordinator.onValueChange("violet staircase umbrella")
+        coordinator.submit()
+        settle("step Scan") { vm.state.step == SetupStep.Scan }
+
+        coVerify(exactly = 1) { repository.confirm("violet staircase umbrella", null, null) }
+        coVerify(exactly = 3) { repository.twoStepSetup() }
+        assertEquals(secret, vm.state.secret)
+        assertNull(coordinator.request.value)
+    }
 }
