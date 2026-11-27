@@ -112,6 +112,29 @@ export const identityContract = {
       .input(z.object({ tokenDelivery: TokenDelivery, refreshToken: TokenInput.optional() }))
       .output(z.object({ tokens: SessionTokens.nullable(), accessExpiresAt: InstantWire })),
     signOut: base.route({ method: "POST", path: "/auth/sign-out" }).input(z.object({})).output(ok),
+    requestPasswordReset: base
+      .route({ method: "POST", path: "/auth/password-reset/request" })
+      .input(z.object({ email: EmailInput }))
+      .output(ok),
+    previewReset: base
+      .route({ method: "POST", path: "/auth/password-reset/preview" })
+      .errors(pick("RESET_LINK_INVALID"))
+      .input(z.object({ token: TokenInput }))
+      .output(z.object({ twoStepRequired: z.boolean(), kind: z.enum(["reset", "set"]) })),
+    resetPassword: base
+      .route({ method: "POST", path: "/auth/password-reset/confirm" })
+      .errors(pick("RESET_LINK_INVALID", "PASSWORD_TOO_WEAK", "TWO_STEP_CODE_INVALID"))
+      .input(
+        z.object({
+          token: TokenInput,
+          newPassword: PasswordInput,
+          code: CodeInput.optional(),
+          recoveryCode: RecoveryCodeInput.optional(),
+          tokenDelivery: TokenDelivery,
+          ...DeviceFields,
+        }),
+      )
+      .output(SignInResult),
   },
   me: {
     get: base.route({ method: "GET", path: "/me" }).output(MeSchema),
@@ -174,6 +197,18 @@ export const identityContract = {
     revokeSession: base
       .route({ method: "POST", path: "/me/sessions/revoke" })
       .input(z.object({ sessionId: UuidSchema }))
+      .output(ok),
+    changePassword: base
+      .route({ method: "POST", path: "/me/password/change" })
+      .errors(
+        pick("CONFIRMATION_REQUIRED", "PASSWORD_REQUIRED", "PASSWORD_TOO_WEAK", "PASSWORD_REUSED"),
+      )
+      .input(z.object({ newPassword: PasswordInput, signOutOthers: z.boolean().default(true) }))
+      .output(z.object({ revokedOthers: z.number().int() })),
+    addPassword: base
+      .route({ method: "POST", path: "/me/password/add" })
+      .errors(pick("CONFIRMATION_REQUIRED", "PASSWORD_ALREADY_SET", "PASSWORD_TOO_WEAK"))
+      .input(z.object({ newPassword: PasswordInput }))
       .output(ok),
     revokeOtherSessions: base
       .route({ method: "POST", path: "/me/sessions/revoke-others" })

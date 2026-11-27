@@ -96,7 +96,7 @@ const isGoogleLinkViolation = (e: unknown): boolean =>
   );
 
 /** A user who may not sign in: deleted by someone else, or on the ban list. */
-async function isClosed(tx: DbHandle, user: UserRow): Promise<boolean> {
+export async function isClosed(tx: DbHandle, user: UserRow): Promise<boolean> {
   if (user.status === "pending_deletion" && user.deletionRequestedBy !== "self") return true;
   return bansRepo.isBanned(tx, user.email);
 }

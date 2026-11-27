@@ -71,4 +71,8 @@ export const PUBLIC_PROCEDURES: ReadonlySet<string> = new Set([
   "auth.refresh",
   // Identity S-4.
   "auth.verifyTwoStep",
+  // Identity S-5.
+  "auth.requestPasswordReset",
+  "auth.previewReset",
+  "auth.resetPassword",
 ]);

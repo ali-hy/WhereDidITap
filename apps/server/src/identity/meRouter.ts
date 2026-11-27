@@ -1,6 +1,7 @@
 // F-36: the `me.*` procedures. S-1 has `me.get`; S-3 adds step-up and session management.
 import { toInstantWire } from "@budmon/shared";
 import { authedProcedure } from "../platform/http/procedures.js";
+import { addPassword, changePassword } from "./passwordService.js";
 import { getMe } from "./profileService.js";
 import { reqInfoFrom } from "./requestInfo.js";
 import { listSessions, revokeOtherSessions, revokeOwnSession } from "./sessionService.js";
@@ -105,4 +106,21 @@ export const meRouter = {
   revokeOtherSessions: authedProcedure.me.revokeOtherSessions.handler(async ({ context }) =>
     revokeOtherSessions(context.container.identity.deps, context.principal),
   ),
+  changePassword: authedProcedure.me.changePassword.handler(({ input, context }) =>
+    changePassword(
+      context.container.identity.deps,
+      context.principal,
+      { newPassword: input.newPassword, signOutOthers: input.signOutOthers },
+      reqInfoFrom(context),
+    ),
+  ),
+  addPassword: authedProcedure.me.addPassword.handler(async ({ input, context }) => {
+    await addPassword(
+      context.container.identity.deps,
+      context.principal,
+      { newPassword: input.newPassword },
+      reqInfoFrom(context),
+    );
+    return { ok: true as const };
+  }),
 };

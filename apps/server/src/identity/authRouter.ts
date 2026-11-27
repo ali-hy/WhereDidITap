@@ -5,6 +5,7 @@ import { authedProcedure, publicProcedure } from "../platform/http/procedures.js
 import { readCookie } from "./cookies.js";
 import { clearSessionCookies, deliverChallenge, deliverSession } from "./deliver.js";
 import { reqInfoFrom } from "./requestInfo.js";
+import { previewReset, requestPasswordReset, resetPassword } from "./passwordService.js";
 import { refreshSession, signOut } from "./sessionService.js";
 import {
   authMethods,
@@ -71,6 +72,41 @@ export const authRouter = {
         code: input.code ?? null,
         recoveryCode: input.recoveryCode ?? null,
         delivery,
+        presentedDeviceToken: req.presentedDeviceToken,
+      },
+      req,
+    );
+    return {
+      status: "signed_in" as const,
+      tokens: deliverSession(context, outcome.session),
+      recoveryCodesLeft: outcome.recoveryCodesLeft,
+    };
+  }),
+  requestPasswordReset: publicProcedure.auth.requestPasswordReset.handler(
+    async ({ input, context }) => {
+      await requestPasswordReset(
+        context.container.identity.deps,
+        { email: input.email },
+        reqInfoFrom(context),
+      );
+      return { ok: true as const };
+    },
+  ),
+  previewReset: publicProcedure.auth.previewReset.handler(({ input, context }) =>
+    previewReset(context.container.identity.deps, { token: input.token }, reqInfoFrom(context)),
+  ),
+  resetPassword: publicProcedure.auth.resetPassword.handler(async ({ input, context }) => {
+    if (input.tokenDelivery === "cookie" && context.clientKind !== "web")
+      throw new ForbiddenError();
+    const req = reqInfoFrom(context, input);
+    const outcome = await resetPassword(
+      context.container.identity.deps,
+      {
+        token: input.token,
+        newPassword: input.newPassword,
+        code: input.code ?? null,
+        recoveryCode: input.recoveryCode ?? null,
+        delivery: input.tokenDelivery === "cookie" ? "cookie" : "bearer",
         presentedDeviceToken: req.presentedDeviceToken,
       },
       req,
