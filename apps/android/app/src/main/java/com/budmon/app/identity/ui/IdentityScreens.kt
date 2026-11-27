@@ -644,6 +644,7 @@ fun HomeFirstRunScreen(
 @Composable
 private fun RecoveryLeftNotice(
     left: Int?,
+    modifier: Modifier,
     onDone: () -> Unit,
     onCreateCodes: () -> Unit,
 ) {
@@ -665,7 +666,7 @@ private fun RecoveryLeftNotice(
         if (result == SnackbarResult.ActionPerformed) onCreateCodes()
         latestDone.value()
     }
-    Box(Modifier.fillMaxSize()) { SnackbarHost(host, Modifier.align(Alignment.BottomCenter)) }
+    SnackbarHost(host, modifier)
 }
 
 private const val LOW_CODES = 3
@@ -682,8 +683,11 @@ fun HomeRoute(
     onRecoveryNoticeDone: () -> Unit = {},
     onCreateCodes: () -> Unit = {},
 ) {
-    HomeFirstRunScreen(me, onSignOut = { viewModel.requestSignOut(onSignedOut) }, onSecurity = onSecurity)
-    RecoveryLeftNotice(recoveryLeft, onRecoveryNoticeDone, onCreateCodes)
+    // The snackbar overlays the home at its bottom; a sibling of the full-height screen would get no room.
+    Box(Modifier.fillMaxSize()) {
+        HomeFirstRunScreen(me, onSignOut = { viewModel.requestSignOut(onSignedOut) }, onSecurity = onSecurity)
+        RecoveryLeftNotice(recoveryLeft, Modifier.align(Alignment.BottomCenter), onRecoveryNoticeDone, onCreateCodes)
+    }
     when (val state = viewModel.state) {
         SignOutState.Idle -> {}
 
