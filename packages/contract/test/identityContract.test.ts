@@ -1,4 +1,4 @@
-// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-4's expectations, plus
+// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-5's expectations, plus
 // extra cases TP-0.25x (the shared schemas) and TP-0.42x (the error map).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { readFileSync } from "node:fs";
@@ -43,7 +43,7 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
     expect(await emitOpenapi()).toBe(readFileSync(path.join(PACKAGE_DIR, "openapi.json"), "utf8"));
   });
 
-  it("TP-0.25 (S-4): the document has S-1's, S-3's and S-4's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
+  it("TP-0.25 (S-5): the document has S-1's, S-3's, S-4's and S-5's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
     const document = JSON.parse(await emitOpenapi()) as {
       paths: Record<string, Record<string, { operationId?: string }>>;
       info: { version: string };
@@ -82,6 +82,12 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
         "POST /me/two-step/recovery-codes me.regenerateRecoveryCodes",
         "POST /me/two-step/replace/start me.twoStepReplaceStart",
         "POST /me/two-step/replace/confirm me.twoStepReplaceConfirm",
+        // S-5
+        "POST /auth/password-reset/request auth.requestPasswordReset",
+        "POST /auth/password-reset/preview auth.previewReset",
+        "POST /auth/password-reset/confirm auth.resetPassword",
+        "POST /me/password/change me.changePassword",
+        "POST /me/password/add me.addPassword",
       ].sort(),
     );
     expect(API_MINOR).toBe(1);
@@ -129,7 +135,7 @@ describe("TP-1.44: invitations.accept's documented errors (A-46)", () => {
   });
 });
 
-describe("TP-0.25x (S-3, S-4): S-3's and S-4's procedures document the identity errors they throw (F-35; platform errors are on every route)", () => {
+describe("TP-0.25x (S-3 to S-5): S-3's, S-4's and S-5's procedures document the identity errors they throw (F-35; platform errors are on every route)", () => {
   /** Every error code a route's responses mention. */
   function documentedCodes(route: string, method: string): Set<string> {
     const document = JSON.parse(readFileSync(path.join(PACKAGE_DIR, "openapi.json"), "utf8")) as {
@@ -185,6 +191,23 @@ describe("TP-0.25x (S-3, S-4): S-3's and S-4's procedures document the identity 
       "/me/two-step/replace/confirm",
       "post",
       ["TWO_STEP_NOT_ENABLED", "TWO_STEP_SETUP_EXPIRED", "TWO_STEP_CODE_INVALID"],
+    ],
+    // S-5 (§5.2, §5.3)
+    ["/auth/password-reset/preview", "post", ["RESET_LINK_INVALID"]],
+    [
+      "/auth/password-reset/confirm",
+      "post",
+      ["RESET_LINK_INVALID", "PASSWORD_TOO_WEAK", "TWO_STEP_CODE_INVALID"],
+    ],
+    [
+      "/me/password/change",
+      "post",
+      ["CONFIRMATION_REQUIRED", "PASSWORD_REQUIRED", "PASSWORD_TOO_WEAK", "PASSWORD_REUSED"],
+    ],
+    [
+      "/me/password/add",
+      "post",
+      ["CONFIRMATION_REQUIRED", "PASSWORD_ALREADY_SET", "PASSWORD_TOO_WEAK"],
     ],
   ])("TP-0.25x: %s (%s) documents %j", (route, method, expected) => {
     const codes = documentedCodes(route, method);

@@ -1,5 +1,5 @@
 // Identity's wiring into the platform's composition points (identity LLD §1.1, A-26, A-202). TP-0.32's
-// static (U) half with S-4's expectations; the container half is in
+// static (U) half with S-5's expectations; the container half is in
 // test/integration/identity/wiring.test.ts.
 import { contract } from "@budmon/contract";
 import { describe, expect, it } from "vitest";
@@ -22,13 +22,13 @@ const PLATFORM_TABLES = [
   "rate_limit_counters",
 ];
 
-describe("TP-0.32 (U): the wiring points, as of S-4", () => {
+describe("TP-0.32 (U): the wiring points, as of S-5", () => {
   it("TP-0.32 (S-1): appRouter and the contract have meta plus identity's auth, me and invitations", () => {
     expect(Object.keys(appRouter).sort()).toEqual(["auth", "invitations", "me", "meta"]);
     expect(Object.keys(contract).sort()).toEqual(["auth", "invitations", "me", "meta"]);
   });
 
-  it("TP-0.32 (S-4): identityRouter has S-1's, S-3's and S-4's procedures", () => {
+  it("TP-0.32 (S-5): identityRouter has S-1's, S-3's, S-4's and S-5's procedures", () => {
     const procedures = Object.entries(identityRouter as Record<string, object>)
       .flatMap(([group, router]) => Object.keys(router).map((name) => `${group}.${name}`))
       .sort();
@@ -57,11 +57,17 @@ describe("TP-0.32 (U): the wiring points, as of S-4", () => {
         "me.twoStepReplaceConfirm",
         "me.twoStepReplaceStart",
         "me.twoStepSetup",
+        // S-5
+        "auth.previewReset",
+        "auth.requestPasswordReset",
+        "auth.resetPassword",
+        "me.addPassword",
+        "me.changePassword",
       ].sort(),
     );
   });
 
-  it("TP-0.32 (S-4): PUBLIC_PROCEDURES is meta.clientConfig plus §5.1's S-1, S-3 and S-4 entries", () => {
+  it("TP-0.32 (S-5): PUBLIC_PROCEDURES is meta.clientConfig plus §5.1's S-1, S-3, S-4 and S-5 entries", () => {
     expect([...PUBLIC_PROCEDURES].sort()).toEqual(
       [
         "auth.signUpOptions",
@@ -74,6 +80,10 @@ describe("TP-0.32 (U): the wiring points, as of S-4", () => {
         "auth.signIn",
         // S-4
         "auth.verifyTwoStep",
+        // S-5
+        "auth.requestPasswordReset",
+        "auth.previewReset",
+        "auth.resetPassword",
       ].sort(),
     );
   });

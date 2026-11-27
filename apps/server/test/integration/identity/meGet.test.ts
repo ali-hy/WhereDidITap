@@ -151,6 +151,8 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
     "me.revokeSession": { sessionId: UUID },
     "me.twoStepEnable": { code: "123456" },
     "me.twoStepReplaceConfirm": { code: "123456" },
+    "me.changePassword": { newPassword: "violet staircase umbrella" },
+    "me.addPassword": { newPassword: "violet staircase umbrella" },
   };
 
   it("TP-0.26: S-1's public identity procedures are in PUBLIC_PROCEDURES", () => {
@@ -187,6 +189,16 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
       "me.twoStepReplaceStart",
       "me.twoStepReplaceConfirm",
     ];
+    expect(procedures.map((p) => p.path)).toEqual(expect.arrayContaining(authed));
+    for (const path of authed) expect(PUBLIC_PROCEDURES.has(path), path).toBe(false);
+  });
+
+  it("TP-0.26 (S-5): the three password-reset procedures are public; me.changePassword and me.addPassword are in the contract and not public", () => {
+    for (const path of ["auth.requestPasswordReset", "auth.previewReset", "auth.resetPassword"]) {
+      expect(PUBLIC_PROCEDURES.has(path), path).toBe(true);
+      expect(procedures.map((p) => p.path)).toContain(path);
+    }
+    const authed = ["me.changePassword", "me.addPassword"];
     expect(procedures.map((p) => p.path)).toEqual(expect.arrayContaining(authed));
     for (const path of authed) expect(PUBLIC_PROCEDURES.has(path), path).toBe(false);
   });

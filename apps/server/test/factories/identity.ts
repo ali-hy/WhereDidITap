@@ -151,7 +151,10 @@ export async function invitationFactory(
   return { invitationId, token };
 }
 
-/** A password-reset row (no token until the email job issues one). */
+/**
+ * A password-reset row. No token unless `withToken`, which stores a known plain token as the email
+ * job would (F-14 setToken); used and invalidated as given.
+ */
 export async function resetFactory(
   h: DbHandle,
   input: {
@@ -159,16 +162,23 @@ export async function resetFactory(
     now: Temporal.Instant;
     expiresAt?: Temporal.Instant;
     usedAt?: Temporal.Instant;
+    invalidatedAt?: Temporal.Instant;
+    withToken?: boolean;
   },
-): Promise<{ resetId: string }> {
+): Promise<{ resetId: string; token: string | null }> {
   const resetId = ids.next();
   await resetsRepo.insert(h, {
     id: resetId,
     userId: input.userId,
     expiresAt: toDate(input.expiresAt ?? input.now.add({ minutes: 30 })),
   });
+  const token = input.withToken === true ? generateToken("reset") : null;
+  if (token !== null) await resetsRepo.setToken(h, resetId, hashToken(token));
   if (input.usedAt !== undefined) await resetsRepo.markUsed(h, resetId, toDate(input.usedAt));
-  return { resetId };
+  if (input.invalidatedAt !== undefined) {
+    await resetsRepo.invalidate(h, resetId, toDate(input.invalidatedAt));
+  }
+  return { resetId, token };
 }
 
 /** A known device for `userId`; returns its plain token. */
