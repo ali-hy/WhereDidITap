@@ -1,7 +1,8 @@
 // Shared test fixtures for identity's Android tests (test-architect): TP-1.34, TP-3.48, TP-3.49,
-// TP-3.55, TP-3.57, TP-4.35, TP-4.38.
+// TP-3.55, TP-3.57, TP-4.35, TP-4.38, TP-5.17.
 // - testTokenStore(): the real TokenStore over an in-memory AES key (A-7, A-8, A-37).
-// - ME and meJson(): one Me and its wire JSON (MeSchema; `twoStep` from Me's S-4 fields, A-99).
+// - ME and meJson(): one Me and its wire JSON (MeSchema; `twoStep` from Me's S-4 fields, A-99;
+//   hasPassword, passwordUpdatedAt and confirmedUntil from Me's S-5 fields, A-113).
 // - eventually(): polls a condition (the repository runs on Dispatchers.IO, outside virtual time).
 // - Wire JSON for S-3's auth answers (§5.2: SessionTokens, SignInResult, auth.refresh's output).
 // - PathDispatcher: a MockWebServer dispatcher answering by path and recording each request.
@@ -38,17 +39,20 @@ val ME = Me(
     isOwner = false,
 )
 
-/** `me`'s JSON as `me.get` answers it (MeSchema). */
+/** `me`'s JSON as `me.get` answers it (MeSchema; S-5's fields from Me's, A-113). */
 fun meJson(me: Me = ME): String =
     """
     {"id":"${me.id}","email":"${me.email}","displayName":"${me.displayName}","locale":"${me.locale}",
      "timeZone":"${me.timeZone}","baseCurrency":"${me.baseCurrency}","status":"${me.status}",
-     "deletionScheduledFor":null,"isOwner":${me.isOwner},"hasPassword":true,
-     "passwordUpdatedAt":"2026-11-01T10:00:00.000Z","google":null,
+     "deletionScheduledFor":null,"isOwner":${me.isOwner},"hasPassword":${me.hasPassword},
+     "passwordUpdatedAt":${jsonInstant(me.passwordUpdatedAt)},"google":null,
      "twoStep":{"enabled":${me.twoStepEnabled},"recoveryCodesLeft":${me.recoveryCodesLeft},
                 "codesAcknowledged":${me.codesAcknowledged}},
-     "confirmedUntil":null,"sessionId":"0190a0b0-1c2d-7e3f-8a4b-5c6d7e8f9a02"}
+     "confirmedUntil":${jsonInstant(me.confirmedUntil)},"sessionId":"0190a0b0-1c2d-7e3f-8a4b-5c6d7e8f9a02"}
     """.trimIndent()
+
+/** An instant as the API writes it (ISO-8601, quoted), or `null`. */
+fun jsonInstant(at: Instant?): String = if (at == null) "null" else "\"$at\""
 
 /** A stored session expiring (refresh) at `refreshExpiresAt`. */
 fun storedSession(refreshExpiresAt: Instant, userId: String = ME.id) = StoredSession(
@@ -88,6 +92,11 @@ const val PATH_TWO_STEP_DISABLE = "/api/v1/me/two-step/disable"
 const val PATH_RECOVERY_CODES = "/api/v1/me/two-step/recovery-codes"
 const val PATH_REPLACE_START = "/api/v1/me/two-step/replace/start"
 const val PATH_REPLACE_CONFIRM = "/api/v1/me/two-step/replace/confirm"
+
+// ---- S-5 paths (§7, A-113) ----
+
+const val PATH_PASSWORD_RESET_REQUEST = "/api/v1/auth/password-reset/request"
+const val PATH_PASSWORD_CHANGE = "/api/v1/me/password/change"
 
 /** A JSON answer. */
 fun jsonResponse(body: String, code: Int = 200): MockResponse =

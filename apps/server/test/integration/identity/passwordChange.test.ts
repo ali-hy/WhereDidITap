@@ -94,8 +94,8 @@ const passwordIs = async (userId: string, password: string): Promise<boolean> =>
 };
 
 /**
- * A password user with a current session confirmed at `confirmedAt` (default now), two other live
- * sessions and one outstanding reset link.
+ * A password user with the caller's session (`current`, confirmed at `confirmedAt`, default now),
+ * two other live sessions and one outstanding reset link (TP-5.8's setup, A-113).
  */
 async function passwordUserWithSessions(confirmedAt: Temporal.Instant = NOW) {
   const user = await userFactory(h);
@@ -112,7 +112,10 @@ async function passwordUserWithSessions(confirmedAt: Temporal.Instant = NOW) {
   return { user, current, otherA, otherB, resetId };
 }
 
-/** A Google-only user with a current session confirmed at `confirmedAt` and one other session. */
+/**
+ * A Google-only user with the caller's session confirmed at `confirmedAt`, one other session and
+ * one outstanding (`password_set`) reset link (TP-5.9's setup, A-113).
+ */
 async function googleOnlyWithSessions(confirmedAt: Temporal.Instant = NOW) {
   const user = await userFactory(h);
   await googleIdentityFactory(h, { userId: user.id, email: user.email, now: NOW });
@@ -123,10 +126,11 @@ async function googleOnlyWithSessions(confirmedAt: Temporal.Instant = NOW) {
     authMethod: "google",
   });
   const other = await sessionFactory(h, { userId: user.id, now: NOW, authMethod: "google" });
-  return { user, current, other };
+  const { resetId } = await resetFactory(h, { userId: user.id, now: NOW });
+  return { user, current, other, resetId };
 }
 
-describe("TP-5.8: changing the password", () => {
+describe("TP-5.8: changing the password (the caller's session plus 2 other live sessions)", () => {
   it("TP-5.8: without step-up (confirmed 11 min ago) → 403 CONFIRMATION_REQUIRED { factor: password }; nothing changes", async () => {
     const { user, current, otherA, resetId } = await passwordUserWithSessions(STALE);
 
@@ -152,7 +156,7 @@ describe("TP-5.8: changing the password", () => {
     expect(await kinds(user.id)).toEqual([]);
   });
 
-  it("TP-5.8: signOutOthers false → { revokedOthers: 0 }; the password changed; every session still live; the reset link invalidated; password_changed event and email", async () => {
+  it("TP-5.8: signOutOthers false → { revokedOthers: 0 }; the password changed; the caller's and both other sessions still live; the reset link invalidated; password_changed event and email", async () => {
     const { user, current, otherA, otherB, resetId } = await passwordUserWithSessions();
 
     const res = await change(current, { newPassword: NEW_PASSWORD, signOutOthers: false });
@@ -171,7 +175,7 @@ describe("TP-5.8: changing the password", () => {
     ]);
   });
 
-  it("TP-5.8: signOutOthers true → { revokedOthers: 2 }; both other sessions revoked (password_changed); the current one stays; the link invalidated; email", async () => {
+  it("TP-5.8: signOutOthers true → { revokedOthers: 2 }; both other sessions revoked (password_changed); the caller's session stays live; the link invalidated; email", async () => {
     const { current, otherA, otherB, resetId } = await passwordUserWithSessions();
 
     const res = await change(current, { newPassword: NEW_PASSWORD, signOutOthers: true });
@@ -287,8 +291,8 @@ describe("TP-5.8: changing the password", () => {
 });
 
 describe("TP-5.9: adding a password", () => {
-  it("TP-5.9: a Google-only user with step-up → { ok: true }; the password is stored; no session revoked; password_added event and email", async () => {
-    const { user, current, other } = await googleOnlyWithSessions();
+  it("TP-5.9: a Google-only user with step-up → { ok: true }; the password is stored; no session revoked; the outstanding link invalidated (A-113); password_added event and email", async () => {
+    const { user, current, other, resetId } = await googleOnlyWithSessions();
 
     const res = await add(current, { newPassword: NEW_PASSWORD });
 
@@ -297,6 +301,8 @@ describe("TP-5.9: adding a password", () => {
     expect(await passwordIs(user.id, NEW_PASSWORD)).toBe(true);
     expect((await sessionRow(current.sessionId))?.["revoked_at"]).toBeNull();
     expect((await sessionRow(other.sessionId))?.["revoked_at"]).toBeNull();
+    expect((await resetRow(resetId))?.["invalidated_at"]).not.toBeNull();
+    expect((await resetRow(resetId))?.["used_at"]).toBeNull();
     expect(await kinds(user.id)).toEqual(["password_added"]);
     const [event] = await securityEvents(h, user.id);
     expect(await emailJobs(api, "password_added")).toEqual([

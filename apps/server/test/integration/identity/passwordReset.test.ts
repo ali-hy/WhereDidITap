@@ -1,6 +1,6 @@
 // Password reset through the real HTTP layer: auth.requestPasswordReset (F-70), auth.previewReset
 // (F-71) and auth.resetPassword (F-72) (identity LLD §4.6, §5.2, §6, D-8; HLD D-13). TP-5.1 to
-// TP-5.7, plus extra cases ending in "x".
+// TP-5.7 and TP-5.14 (A-113's edges), plus extra cases ending in "x".
 // Reset links come from resetFactory's known tokens (the email job that issues them is S-0's,
 // TP-0.18). TOTP codes come from test/support/totp.ts; the clock is fixed at T0.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
@@ -682,15 +682,32 @@ describe("TP-5.5: reset with two-step", () => {
     expect(await sessionsOf(user.id)).toEqual([expect.objectContaining({ auth_method: "reset" })]);
   });
 
-  it("TP-5.5x: a recovery code → signed_in; that code is used", async () => {
+  it("TP-5.5x: a recovery code → signed_in with recoveryCodesLeft 9; that code is used; recovery_code_used with its email (A-113, as F-52)", async () => {
     const { user, codes } = await twoStepUser(api, { now: NOW });
     const { token } = await linkFor(user.id);
 
     const res = await reset(token, NEW_PASSWORD, { recoveryCode: codes[0] ?? "" });
 
     expect(res.status).toBe(200);
+    expect(res.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: 9 });
     expect((await recoveryCodeRows(h, user.id)).filter((r) => r.used)).toHaveLength(1);
     expect(await passwordIs(user.id, NEW_PASSWORD)).toBe(true);
+    expect(await kinds(user.id)).toEqual(["password_reset", "recovery_code_used"]);
+    const used = (await securityEvents(h, user.id)).find((e) => e.kind === "recovery_code_used");
+    expect(await emailJobs(api, "recovery_code_used")).toEqual([
+      { kind: "recovery_code_used", refId: user.id, eventId: used?.id },
+    ]);
+  });
+
+  it("TP-5.5x: the right TOTP code → recoveryCodesLeft null; no recovery_code_used (A-113)", async () => {
+    const { user } = await twoStepUser(api, { now: NOW });
+    const { token } = await linkFor(user.id);
+
+    const res = await reset(token, NEW_PASSWORD, { code: codeAt(SECRET_BYTES, NOW) });
+
+    expect(res.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: null });
+    expect(await kinds(user.id)).toEqual(["password_reset"]);
+    expect(await emailJobs(api, "recovery_code_used")).toEqual([]);
   });
 
   it("TP-5.5x: a wrong recovery code counts like a wrong TOTP code → attemptsLeft 4", async () => {
@@ -821,5 +838,160 @@ describe("TP-5.7: a weak new password", () => {
 
     expect(errorOf(res).code).toBe("PASSWORD_TOO_WEAK");
     expect((await resetRow(resetId))?.["failed_codes"]).toBe(0);
+  });
+});
+
+describe("TP-5.14: reset edges (A-113)", () => {
+  /** Exhausts twostep.totp-user with 10 wrong codes at me.confirm, as TP-5.6 does. */
+  async function exhaustTotpLimiter(userId: string): Promise<void> {
+    const session = await sessionFactory(h, {
+      userId,
+      now: NOW,
+      confirmedAt: NOW.subtract({ hours: 1 }),
+      accessExpiresAt: NOW.add({ hours: 24 }),
+    });
+    const wrong = wrongCode(SECRET_BYTES, NOW);
+    for (let i = 0; i < 10; i += 1) {
+      await call(
+        api.app,
+        "POST",
+        "/me/confirm",
+        { code: wrong },
+        { headers: bearer(session.accessToken) },
+      );
+    }
+    const limited = await call(
+      api.app,
+      "POST",
+      "/me/confirm",
+      { code: codeAt(SECRET_BYTES, NOW) },
+      { headers: bearer(session.accessToken) },
+    );
+    expect(limited.status).toBe(429);
+  }
+
+  const TWO_STEP_LIMITERS = ["twostep.ip", "twostep.totp-user", "twostep.totp-user-day"] as const;
+
+  it("TP-5.14 (a): at now == expiresAt the link is expired: preview and reset → RESET_LINK_INVALID; the password unchanged", async () => {
+    const user = await passwordUser();
+    const { token } = await linkFor(user.id);
+    api.clock.set(NOW.add({ minutes: 30 }));
+
+    const previewRes = await preview(token);
+    const resetRes = await reset(token, NEW_PASSWORD);
+
+    expectLinkInvalid(previewRes);
+    expectLinkInvalid(resetRes);
+    expect(await passwordIs(user.id, FACTORY_PASSWORD)).toBe(true);
+    expect(await sessionsOf(user.id)).toEqual([]);
+  });
+
+  it("TP-5.14 (b): an active user whose email is banned → preview and reset RESET_LINK_INVALID, the password unchanged; a self-requested pending deletion still previews (200)", async () => {
+    const banned = await passwordUser();
+    const bannedLink = await linkFor(banned.id);
+    await banFactory(h, { email: banned.email, now: NOW });
+    const selfPending = await userFactory(h, {
+      status: "pending_deletion",
+      deletionRequestedAt: new Date(NOW.epochMilliseconds),
+      deletionScheduledFor: new Date(NOW.add({ hours: 24 * 7 }).epochMilliseconds),
+      deletionRequestedBy: "self",
+    });
+    await passwordFactory(h, selfPending.id);
+    const selfLink = await linkFor(selfPending.id);
+
+    const bannedPreview = await preview(bannedLink.token);
+    const bannedReset = await reset(bannedLink.token, NEW_PASSWORD);
+    const selfPreview = await preview(selfLink.token);
+
+    expectLinkInvalid(bannedPreview);
+    expectLinkInvalid(bannedReset);
+    expect(await passwordIs(banned.id, FACTORY_PASSWORD)).toBe(true);
+    expect(await sessionsOf(banned.id)).toEqual([]);
+    expect(selfPreview.status).toBe(200);
+    expect(selfPreview.json()).toEqual({ twoStepRequired: false, kind: "reset" });
+  });
+
+  it("TP-5.14 (c): without two-step, factors are ignored: a code, then a recovery code, then both (each on a fresh link made after the previous reset) → 200 with recoveryCodesLeft null; no twostep.* limiter hits", async () => {
+    const user = await passwordUser();
+    const passwords = ["copper lantern meadow", "amber orchard tunnel", "silver harbour quietly"];
+    const factors: Factor[] = [
+      { code: "000000" },
+      { recoveryCode: "AAAA-BBBB-CCCC" },
+      { code: "000000", recoveryCode: "AAAA-BBBB-CCCC" },
+    ];
+
+    const results = [];
+    for (const [i, factor] of factors.entries()) {
+      const { token } = await linkFor(user.id);
+      results.push(await reset(token, passwords[i] ?? "", factor));
+    }
+
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    for (const r of results) {
+      expect(r.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: null });
+    }
+    expect(await passwordIs(user.id, passwords[2] ?? "")).toBe(true);
+    expect(await limiterHits(h, TWO_STEP_LIMITERS)).toEqual({
+      "twostep.ip": 0,
+      "twostep.totp-user": 0,
+      "twostep.totp-user-day": 0,
+    });
+    expect(await kinds(user.id)).toEqual(["password_reset", "password_reset", "password_reset"]);
+  });
+
+  it("TP-5.14 (d): with twostep.totp-user exhausted, a TOTP code → 429 RATE_LIMITED, failed_codes still 0 and the link not invalidated; the same link with a recovery code → 200", async () => {
+    const { user, codes } = await twoStepUser(api, { now: NOW });
+    await exhaustTotpLimiter(user.id);
+    const { token, resetId } = await linkFor(user.id);
+
+    const limited = await reset(token, NEW_PASSWORD, { code: codeAt(SECRET_BYTES, NOW) });
+
+    expect(limited.status).toBe(429);
+    expect(errorOf(limited).code).toBe("RATE_LIMITED");
+    const row = await resetRow(resetId);
+    expect(row?.["failed_codes"]).toBe(0);
+    expect(row?.["invalidated_at"]).toBeNull();
+    expect(row?.["used_at"]).toBeNull();
+    expect(await passwordIs(user.id, FACTORY_PASSWORD)).toBe(true);
+
+    const withRecovery = await reset(token, NEW_PASSWORD, { recoveryCode: codes[0] ?? "" });
+
+    expect(withRecovery.status).toBe(200);
+    expect(withRecovery.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: 9 });
+    expect(await passwordIs(user.id, NEW_PASSWORD)).toBe(true);
+  });
+
+  it("TP-5.14 (e): a recovery code → recoveryCodesLeft 9, events password_reset and recovery_code_used, email jobs password_changed and recovery_code_used each with its event's ID; then a fresh link with a TOTP code → recoveryCodesLeft null and no further recovery_code_used", async () => {
+    const { user, codes } = await twoStepUser(api, { now: NOW });
+    const first = await linkFor(user.id);
+
+    const withRecovery = await reset(first.token, NEW_PASSWORD, { recoveryCode: codes[0] ?? "" });
+
+    expect(withRecovery.status).toBe(200);
+    expect(withRecovery.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: 9 });
+    expect(await kinds(user.id)).toEqual(["password_reset", "recovery_code_used"]);
+    const events = await securityEvents(h, user.id);
+    const resetEvent = events.find((e) => e.kind === "password_reset");
+    const usedEvent = events.find((e) => e.kind === "recovery_code_used");
+    expect(await emailJobs(api, "password_changed")).toEqual([
+      { kind: "password_changed", refId: user.id, eventId: resetEvent?.id },
+    ]);
+    expect(await emailJobs(api, "recovery_code_used")).toEqual([
+      { kind: "recovery_code_used", refId: user.id, eventId: usedEvent?.id },
+    ]);
+
+    const second = await linkFor(user.id);
+    const withCode = await reset(second.token, "copper lantern meadow", {
+      code: codeAt(SECRET_BYTES, NOW),
+    });
+
+    expect(withCode.status).toBe(200);
+    expect(withCode.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: null });
+    const usedEvents = (await securityEvents(h, user.id)).filter(
+      (e) => e.kind === "recovery_code_used",
+    );
+    expect(usedEvents).toHaveLength(1);
+    expect(await emailJobs(api, "recovery_code_used")).toHaveLength(1);
+    expect((await recoveryCodeRows(h, user.id)).filter((r) => r.used)).toHaveLength(1);
   });
 });

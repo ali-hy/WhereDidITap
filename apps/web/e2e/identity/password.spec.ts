@@ -1,12 +1,15 @@
 // S-5 passwords in the browser (identity LLD §8.1, F-157, F-158, F-164's password section,
-// F-166; HLD J-8, J-17): TP-5.10, TP-5.11, plus extra cases ending in "x".
+// F-166's requestConfirmation; HLD J-8, J-17; A-113): TP-5.10, TP-5.11, TP-5.15, plus extra cases
+// ending in "x". Add a password (J-18) is S-6's.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 //
-// Reset emails come from the e2e stack's memory sender (GET /api/v1/__test/emails), filled by the
-// in-process general worker's identity.email-send job, so tests poll for them. Their links point at
-// PUBLIC_ORIGIN, so a test takes the token and opens /reset-password#t=… on its own origin (§10.1).
-// The new-password fields have no catalog label yet, so they're found as main's password input.
-import type { APIRequestContext } from "@playwright/test";
+// - Reset emails come from the e2e stack's memory sender (GET /api/v1/__test/emails), filled by the
+//   in-process general worker's identity.email-send job, so tests poll for them. Their links point
+//   at PUBLIC_ORIGIN, so a test takes the token and opens /reset-password#t=… on its own origin.
+// - The new-password field (reset page and change dialog) is found by its label `password.new`.
+// - Texts are §8.1's English; `reset.sentTitle`, `reset.resendButton`, `password.title`,
+//   `password.new` and `password.changedOthers` are A-113's, pending the owner.
+import type { APIRequestContext, Locator } from "@playwright/test";
 import {
   catalogText,
   createUser,
@@ -33,6 +36,10 @@ const RESET_SUBJECT = /^Reset your wDit password$/;
 const CHANGED_SUBJECT = /^Your wDit password was changed$/;
 const RESET_TOKEN = /\/reset-password#t=(bmp_[A-Za-z0-9_-]{43})/;
 const CONFIRM_ITS_YOU = "Confirm it's you";
+const SENT_TITLE = "Check your email";
+const NEW_PASSWORD_LABEL = "New password";
+const CHANGED = "Password changed.";
+const CHANGED_OTHERS = "Password changed. You've been signed out of other devices.";
 
 /** `text` as a pattern for the start of a longer text, tolerating ar-XB's marks. */
 function looseStart(text: string): RegExp {
@@ -94,6 +101,8 @@ const sentText = (email: string) =>
   );
 const resendButton = (page: Page) =>
   page.locator("main").getByRole("button", { name: catalogText("Send it again") });
+const newPasswordField = (scope: Page | Locator) =>
+  scope.getByLabel(catalogText(NEW_PASSWORD_LABEL));
 const COUNTDOWN = /Send again in [‏⁨⁩]*\d+[‏⁨⁩]* seconds?/;
 
 /** The bearer session answers /me with `status`. */
@@ -114,11 +123,12 @@ test.describe("TP-5.10: forgot password, then the emailed link", () => {
 
     await requestResetThroughUi(page, user.email);
 
+    await expect(page.locator("main h1")).toHaveText(catalogText(SENT_TITLE));
     await expect(page.locator("main").getByText(sentText(user.email))).toBeVisible();
     const token = await resetTokenFor(request, user.email);
     await page.goto(`/reset-password#t=${token}`);
     await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
-    await page.locator('main input[type="password"]').fill(NEW_PASSWORD);
+    await newPasswordField(page.locator("main")).fill(NEW_PASSWORD);
     const done = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
     await page
       .locator("main")
@@ -134,7 +144,7 @@ test.describe("TP-5.10: forgot password, then the emailed link", () => {
     await signInByApi(request, user.email, NEW_PASSWORD);
   });
 
-  test('TP-5.10: right after sending, "Send it again" is disabled with a visible countdown for 60 s; then it is enabled and sends a second request', async ({
+  test('TP-5.10: right after sending, the sent state\'s <h1> "Check your email" is shown and "Send it again" is disabled with a visible countdown for 60 s; then it is enabled and sends a second request', async ({
     page,
     request,
   }) => {
@@ -147,6 +157,7 @@ test.describe("TP-5.10: forgot password, then the emailed link", () => {
 
     await requestResetThroughUi(page, user.email);
 
+    await expect(page.locator("main h1")).toHaveText(catalogText(SENT_TITLE));
     await expect(page.locator("main").getByText(sentText(user.email))).toBeVisible();
     await expect(resendButton(page)).toBeDisabled();
     await expect(page.locator("main").getByText(COUNTDOWN)).toBeVisible();
@@ -244,7 +255,7 @@ test.describe("TP-5.10: forgot password, then the emailed link", () => {
     await page.goto(`/reset-password#t=${token}`);
     await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
 
-    await page.locator('main input[type="password"]').fill("short");
+    await newPasswordField(page.locator("main")).fill("short");
     await page
       .locator("main")
       .getByRole("button", { name: catalogText("Save password") })
@@ -281,7 +292,7 @@ test.describe("TP-5.10: forgot password, then the emailed link", () => {
 });
 
 test.describe("TP-5.11: changing the password from Sign-in & security", () => {
-  test("TP-5.11: with a stale step-up, Change password asks for the password first, then the form (Sign out of all other devices ticked); Save password → toast 'Password changed.'; the other session is signed out; the email is sent", async ({
+  test("TP-5.11: with a stale step-up, Change password reads me fresh and asks for the password first, then the form (Sign out of all other devices ticked); Save password → one toast 'Password changed. You've been signed out of other devices.'; the other session is signed out; the email is sent", async ({
     page,
     request,
   }) => {
@@ -312,7 +323,7 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
       name: catalogText("Sign out of all other devices"),
     });
     await expect(signOutOthers).toBeChecked();
-    await form.locator('input[type="password"]').fill(NEW_PASSWORD);
+    await newPasswordField(form).fill(NEW_PASSWORD);
     const changed = page.waitForResponse(isPost("/api/v1/me/password/change"));
     await form.getByRole("button", { name: catalogText("Save password") }).click();
 
@@ -322,7 +333,9 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
       newPassword: NEW_PASSWORD,
       signOutOthers: true,
     });
-    await expect(toastWith(page, looseStart("Password changed."))).toBeVisible();
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toBeVisible();
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toHaveCount(1);
+    await expect(toastWith(page, looseText(CHANGED))).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expectMeStatus(request, other.accessToken, 401);
     await expect
@@ -353,7 +366,7 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
     await form
       .getByRole("checkbox", { name: catalogText("Sign out of all other devices") })
       .uncheck();
-    await form.locator('input[type="password"]').fill(NEW_PASSWORD);
+    await newPasswordField(form).fill(NEW_PASSWORD);
     const changed = page.waitForResponse(isPost("/api/v1/me/password/change"));
     await form.getByRole("button", { name: catalogText("Save password") }).click();
 
@@ -363,7 +376,7 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
       newPassword: NEW_PASSWORD,
       signOutOthers: false,
     });
-    await expect(toastWith(page, looseText("Password changed."))).toBeVisible();
+    await expect(toastWith(page, looseText(CHANGED))).toBeVisible();
     await expectMeStatus(request, other.accessToken, 200);
   });
 
@@ -382,7 +395,7 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
       .getByRole("button", { name: catalogText("Change password") })
       .click();
     const form = page.getByRole("dialog");
-    await form.locator('input[type="password"]').fill(E2E_PASSWORD);
+    await newPasswordField(form).fill(E2E_PASSWORD);
     const changed = page.waitForResponse(isPost("/api/v1/me/password/change"));
     await form.getByRole("button", { name: catalogText("Save password") }).click();
 
@@ -391,5 +404,224 @@ test.describe("TP-5.11: changing the password from Sign-in & security", () => {
       form.getByText(catalogText("Choose a password you haven't used here just now.")),
     ).toBeVisible();
     await expect(form).toBeVisible();
+  });
+});
+
+// TP-5.15 (A-113): the step-up around Change password, cancelling, and the single toast.
+test.describe("TP-5.15: Change password's step-up, cancel and toast", () => {
+  const changeButton = (page: Page) =>
+    page.locator("main").getByRole("button", { name: catalogText("Change password") });
+  const stepUpDialog = (page: Page) =>
+    page.getByRole("dialog").filter({ has: page.getByText(catalogText(CONFIRM_ITS_YOU)) });
+  /** The change dialog, also while the step-up's modal hides it from the accessibility tree. */
+  const changeDialog = (page: Page) =>
+    page.locator('[role="dialog"]').filter({ has: page.getByText(catalogText("Change password")) });
+  const signOutOthersBox = (dialog: Locator) =>
+    dialog.getByRole("checkbox", { name: catalogText("Sign out of all other devices") });
+
+  interface ChangeCall {
+    status: number;
+    body: unknown;
+  }
+
+  /** Records every me.changePassword answer (status and the request's body), in order. */
+  function recordChanges(page: Page): ChangeCall[] {
+    const calls: ChangeCall[] = [];
+    page.on("response", (r) => {
+      if (isPost("/api/v1/me/password/change")(r)) {
+        calls.push({ status: r.status(), body: JSON.parse(r.request().postData() ?? "null") });
+      }
+    });
+    return calls;
+  }
+
+  /** A user signed up in `page` (step-up fresh) with another session; on Sign-in & security. */
+  async function onSecurityWithOther(page: Page, request: APIRequestContext, name: string) {
+    const email = uniqueEmail();
+    const { token } = await createInvitation(request, { email });
+    await signUpThroughUi(page, token, name);
+    const other = await signInByApi(request, email);
+    await page.goto("/settings/security");
+    await expect(page.locator("main h1")).toHaveText(looseText("Sign-in & security"));
+    return { email, other };
+  }
+
+  /** Opens the change dialog (no step-up needed) and types NEW_PASSWORD. */
+  async function openAndType(page: Page): Promise<Locator> {
+    await changeButton(page).click();
+    const dialog = changeDialog(page);
+    await expect(dialog).toBeVisible();
+    await newPasswordField(dialog).fill(NEW_PASSWORD);
+    return dialog;
+  }
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  /** Holds POSTs to `path` until `release()`; `arrived` settles when the first one is held. */
+  async function holdPost(page: Page, path: string) {
+    const arrived = deferred();
+    const gate = deferred();
+    await page.route(`**${path}`, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      arrived.resolve();
+      await gate.promise;
+      await route.continue();
+    });
+    return { arrived: arrived.promise, release: gate.resolve };
+  }
+
+  test("TP-5.15 (a): the step-up lapses while typing: Save password → the step-up dialog over the change dialog; after confirming, me.changePassword is sent a second time with the same body → 200 and exactly one toast 'Password changed. You've been signed out of other devices.'", async ({
+    page,
+    request,
+  }) => {
+    const { email, other } = await onSecurityWithOther(page, request, "Lapse Person");
+    const changes = recordChanges(page);
+    const dialog = await openAndType(page);
+    await unconfirmSessions(request, email);
+
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+
+    const stepUp = stepUpDialog(page);
+    await expect(stepUp).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => changes.map((c) => c.status)).toEqual([403]);
+    const confirmed = page.waitForResponse(isPost("/api/v1/me/confirm"));
+    await stepUp.getByLabel(catalogText("Password")).fill(E2E_PASSWORD);
+    await stepUp.getByRole("button", { name: catalogText("Confirm") }).click();
+    expect((await confirmed).status()).toBe(200);
+
+    await expect.poll(() => changes.map((c) => c.status)).toEqual([403, 200]);
+    const body = { newPassword: NEW_PASSWORD, signOutOthers: true };
+    expect(changes.map((c) => c.body)).toEqual([body, body]);
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toBeVisible();
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toHaveCount(1);
+    await expect(toastWith(page, looseText(CHANGED))).toHaveCount(0);
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    await expectMeStatus(request, other.accessToken, 401);
+    await signInByApi(request, email, NEW_PASSWORD);
+  });
+
+  test("TP-5.15 (b): the step-up lapses while typing, then Cancel on the step-up → the change dialog still open with the typed password, no toast, the password unchanged", async ({
+    page,
+    request,
+  }) => {
+    const { email, other } = await onSecurityWithOther(page, request, "Lapse Cancel Person");
+    const changes = recordChanges(page);
+    const dialog = await openAndType(page);
+    await unconfirmSessions(request, email);
+
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+    const stepUp = stepUpDialog(page);
+    await expect(stepUp).toBeVisible();
+    await stepUp.getByRole("button", { name: catalogText("Cancel") }).click();
+
+    await expect(stepUp).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(newPasswordField(dialog)).toHaveValue(NEW_PASSWORD);
+    await expect(signOutOthersBox(dialog)).toBeChecked();
+    expect(changes.map((c) => c.status)).toEqual([403]);
+    await expect(toastWith(page, looseStart("Password changed."))).toHaveCount(0);
+    await expectMeStatus(request, other.accessToken, 200);
+    await signInByApi(request, email, E2E_PASSWORD);
+  });
+
+  test("TP-5.15 (c), TP-5.15x: with a stale step-up, Change password reads me fresh and opens the step-up without a failing call; Cancel → no change dialog, focus on Change password", async ({
+    page,
+    request,
+  }) => {
+    // TP-5.15x: the fresh me.get and no me.changePassword request (F-164 steps 1 and 3).
+    const { email } = await onSecurityWithOther(page, request, "Stale Cancel Person");
+    const changes = recordChanges(page);
+    await unconfirmSessions(request, email);
+    const meRead = page.waitForResponse(
+      (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/v1/me",
+    );
+
+    await changeButton(page).click();
+
+    expect((await meRead).status()).toBe(200);
+    const stepUp = stepUpDialog(page);
+    await expect(stepUp).toBeVisible();
+    await stepUp.getByRole("button", { name: catalogText("Cancel") }).click();
+
+    await expect(stepUp).toHaveCount(0);
+    await expect(changeDialog(page)).toHaveCount(0);
+    await expect(changeButton(page)).toBeFocused();
+    expect(changes).toEqual([]);
+  });
+
+  test("TP-5.15 (d), TP-5.15x: saving with Sign out of all other devices unticked → exactly one toast 'Password changed.' (x: focus back on Change password)", async ({
+    page,
+    request,
+  }) => {
+    // TP-5.15x: F-164's Success: "focus to Change password (A-107)".
+    const { other } = await onSecurityWithOther(page, request, "Unticked Person");
+    const dialog = await openAndType(page);
+    await signOutOthersBox(dialog).uncheck();
+    const changed = page.waitForResponse(isPost("/api/v1/me/password/change"));
+
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+
+    expect((await changed).status()).toBe(200);
+    await expect(toastWith(page, looseText(CHANGED))).toBeVisible();
+    await expect(toastWith(page, looseText(CHANGED))).toHaveCount(1);
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toHaveCount(0);
+    await expect(changeDialog(page)).toHaveCount(0);
+    await expect(changeButton(page)).toBeFocused();
+    await expectMeStatus(request, other.accessToken, 200);
+  });
+
+  test("TP-5.15 (e): the section's <h2> 'Password' with 'Last changed …'; the dialog titled 'Change password' with the field 'New password' and Sign out of all other devices ticked", async ({
+    page,
+    request,
+  }) => {
+    await onSecurityWithOther(page, request, "Section Person");
+    const section = page.locator("main").getByRole("region", { name: catalogText("Password") });
+
+    await expect(
+      section.getByRole("heading", { level: 2, name: catalogText("Password") }),
+    ).toBeVisible();
+    await expect(section.getByText(looseStart("Last changed "))).toBeVisible();
+    await section.getByRole("button", { name: catalogText("Change password") }).click();
+
+    const dialog = page.getByRole("dialog", { name: catalogText("Change password") });
+    await expect(dialog).toBeVisible();
+    await expect(newPasswordField(dialog)).toBeVisible();
+    await expect(newPasswordField(dialog)).toHaveValue("");
+    await expect(signOutOthersBox(dialog)).toBeChecked();
+  });
+
+  test("TP-5.15x: with me.changePassword held, Escape leaves the change dialog open with Cancel disabled; the answer then closes it (A-104)", async ({
+    page,
+    request,
+  }) => {
+    // F-164: "Busy as A-104 (no close, Cancel disabled)".
+    await onSecurityWithOther(page, request, "Busy Change Person");
+    const held = await holdPost(page, "/api/v1/me/password/change");
+    const dialog = await openAndType(page);
+    const cancel = dialog.getByRole("button", { name: catalogText("Cancel") });
+    await expect(cancel).toBeEnabled();
+    const changed = page.waitForResponse(isPost("/api/v1/me/password/change"));
+
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+    await held.arrived;
+    await expect(cancel).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    await expect(dialog).toBeVisible();
+    await expect(cancel).toBeDisabled();
+    held.release();
+    expect((await changed).status()).toBe(200);
+    await expect(changeDialog(page)).toHaveCount(0);
+    await expect(toastWith(page, looseText(CHANGED_OTHERS))).toHaveCount(1);
   });
 });
