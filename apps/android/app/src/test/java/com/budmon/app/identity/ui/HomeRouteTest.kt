@@ -4,22 +4,33 @@
 // notice::consume, which A-111 runs when the snackbar ends (action, dismiss or the Long timeout),
 // not when it shows. Texts are §8.1's, matched literally (twostep_recovery_left is a plurals
 // resource); the dismiss button is Material's own ("Dismiss").
+// QA Q-6: the same cases in MainActivity's layout (MainLayoutHost), where the snackbar must be
+// displayed, not just in the tree.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity.ui
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.budmon.app.R
@@ -77,6 +88,36 @@ class HomeRouteTest {
                 },
                 onCreateCodes = createCodes.call,
             )
+        }
+    }
+
+    /**
+     * HomeRoute nested as MainActivity's ROUTE_HOME destination composes it: a full-size Surface,
+     * the outer Column (the offline banner's), then the home Column with the sync row above HomeRoute.
+     */
+    @Composable
+    private fun MainLayoutHost() {
+        AppTheme(ThemeSetting.LIGHT) {
+            Surface(Modifier.fillMaxSize()) {
+                Column {
+                    Column {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {}
+                        val recoveryLeft by notice.left.collectAsState()
+                        HomeRoute(
+                            me = ME,
+                            isOnline = true,
+                            viewModel = signOut,
+                            onSignedOut = {},
+                            recoveryLeft = recoveryLeft,
+                            onRecoveryNoticeDone = {
+                                done.call()
+                                notice.consume()
+                            },
+                            onCreateCodes = createCodes.call,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -201,5 +242,61 @@ class HomeRouteTest {
 
         assertEquals(0, count(hasText("You used a recovery code.", substring = true)))
         assertEquals(0, done.calls)
+    }
+
+    // ---- QA Q-6: in MainActivity's layout ----
+
+    @Test
+    fun `TP-4_50x (Q-6) in MainActivity's layout with recoveryLeft 2 - the snackbar and Create new codes are displayed, the action calls onCreateCodes`() {
+        notice.post(2)
+        compose.setContent { MainLayoutHost() }
+        compose.waitUntilAtLeastOneExists(hasText(message(2)), timeoutMillis = 5_000)
+
+        compose.onNodeWithText(message(2)).assertIsDisplayed()
+        compose.onNode(createAction).assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done.calls > 0
+        }
+
+        assertEquals(1, createCodes.calls)
+        assertEquals(1, done.calls)
+    }
+
+    @Test
+    fun `TP-4_50x (Q-6) in MainActivity's layout with recoveryLeft 3 - Create new codes displayed`() {
+        notice.post(3)
+        compose.setContent { MainLayoutHost() }
+        compose.waitUntilAtLeastOneExists(hasText(message(3)), timeoutMillis = 5_000)
+
+        compose.onNodeWithText(message(3)).assertIsDisplayed()
+        compose.onNode(createAction).assertIsDisplayed()
+    }
+
+    @Test
+    fun `TP-4_50x (Q-6) in MainActivity's layout with recoveryLeft 5 - the snackbar is displayed, with no action`() {
+        notice.post(5)
+        compose.setContent { MainLayoutHost() }
+        compose.waitUntilAtLeastOneExists(hasText(message(5)), timeoutMillis = 5_000)
+
+        compose.onNodeWithText(message(5)).assertIsDisplayed()
+        assertEquals(0, count(createAction))
+    }
+
+    @Test
+    fun `TP-4_50x (Q-6, g) in MainActivity's layout with recoveryLeft 2, recreated - the snackbar and Create new codes are displayed again, not done`() {
+        notice.post(2)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { MainLayoutHost() }
+        compose.waitUntilAtLeastOneExists(hasText(message(2)), timeoutMillis = 5_000)
+        compose.onNodeWithText(message(2)).assertIsDisplayed()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntilAtLeastOneExists(hasText(message(2)), timeoutMillis = 5_000)
+
+        compose.onNodeWithText(message(2)).assertIsDisplayed()
+        compose.onNode(createAction).assertIsDisplayed()
+        assertEquals(0, done.calls)
+        assertNotNull(notice.left.value)
     }
 }
