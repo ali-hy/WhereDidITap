@@ -1,4 +1,4 @@
-// F-164: Sign-in & security: the two-step section (S-4) and the sessions section (J-10); later
+// F-164: Sign-in & security: the password (S-5), two-step (S-4) and sessions (J-10) sections; later
 // slices add the rest.
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, For, Match, Show, Suspense, Switch, type JSX } from "solid-js";
@@ -12,6 +12,7 @@ import { showToast } from "../../ui/Toaster.js";
 import { setDocumentTitle } from "../../ui/a11y.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
+import { PasswordSection } from "./PasswordSection.js";
 import { TwoStepSection } from "./TwoStepSection.js";
 
 const MINUTE = 60_000;
@@ -111,6 +112,7 @@ export function SecurityPage(): JSX.Element {
       <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
         {t(m.settingsSecurity)}
       </h1>
+      <PasswordSection />
       <TwoStepSection />
       <section
         class="mt-6"

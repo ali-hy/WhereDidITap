@@ -182,6 +182,9 @@ export function SignInPage(): JSX.Element {
           }}
           error={errors().password}
         />
+        <p>
+          <a href="/forgot-password">{t(m.signinForgot)}</a>
+        </p>
         <div data-button-row>
           <Button
             variant="primary"

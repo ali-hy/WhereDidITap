@@ -38,6 +38,11 @@ function ask(factor: Factor): Promise<boolean> {
   return open;
 }
 
+/** Opens the step-up dialog for `factor` without a failing call; true once confirmed. */
+export function requestConfirmation(factor: Factor): Promise<boolean> {
+  return ask(factor);
+}
+
 /**
  * Runs `run()`. On CONFIRMATION_REQUIRED it asks the person to confirm, then runs it once more;
  * cancelling gives `undefined`. Calls that arrive while the dialog is open share its outcome:

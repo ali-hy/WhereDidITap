@@ -12,8 +12,10 @@ import {
 import { createSignal, type JSX } from "solid-js";
 import { AppHeader } from "./identity/components/AppHeader.js";
 import { HomeFirstRun } from "./identity/components/HomeFirstRun.js";
+import { ForgotPasswordPage } from "./identity/pages/ForgotPasswordPage.js";
 import { InvitePage } from "./identity/pages/InvitePage.js";
 import { PrivacyNoticePage } from "./identity/pages/PrivacyNoticePage.js";
+import { ResetPasswordPage } from "./identity/pages/ResetPasswordPage.js";
 import { SignInPage } from "./identity/pages/SignInPage.js";
 import { TwoStepPage } from "./identity/pages/TwoStepPage.js";
 import { TwoStepSetupPage } from "./identity/settings/TwoStepSetupPage.js";
@@ -222,6 +224,18 @@ export async function createAppRouter(opts: { session: SessionStore }) {
       typeof search.next === "string" ? { next: safeNext(search.next) } : {},
     component: TwoStepPage,
   });
+  const forgotPasswordRoute = createRoute({
+    getParentRoute: () => signedOut,
+    path: "/forgot-password",
+    validateSearch: (search: Record<string, unknown>): { email?: string } =>
+      typeof search.email === "string" ? { email: search.email } : {},
+    component: ForgotPasswordPage,
+  });
+  const resetPasswordRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/reset-password",
+    component: ResetPasswordPage,
+  });
   const inviteRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/invite",
@@ -238,8 +252,9 @@ export async function createAppRouter(opts: { session: SessionStore }) {
       indexRoute,
       settingsRoute.addChildren([settingsHomeRoute, securityRoute, twoStepSetupRoute]),
     ]),
-    signedOut.addChildren([signInRoute, twoStepRoute]),
+    signedOut.addChildren([signInRoute, twoStepRoute, forgotPasswordRoute]),
     inviteRoute,
+    resetPasswordRoute,
     privacyRoute,
   ];
   // A-332: fixtures are only reachable in fixture builds; a normal build folds this away.

@@ -652,4 +652,101 @@ export const identityMessages = defineMessages({
     id: "twostep.copied",
     defaultMessage: "Copied.",
   },
+  signinForgot: {
+    id: "signin.forgot",
+    defaultMessage: "Forgot password?",
+  },
+  resetTitle: {
+    id: "reset.title",
+    defaultMessage: "Reset your password",
+  },
+  resetSubmit: {
+    id: "reset.submit",
+    defaultMessage: "Send reset link",
+  },
+  resetSentTitle: {
+    id: "reset.sentTitle",
+    defaultMessage: "Check your email",
+  },
+  resetSent: {
+    id: "reset.sent",
+    defaultMessage:
+      "If {email} has an account, we've sent a link to reset the password. It expires in 30 minutes.",
+  },
+  resetResend: {
+    id: "reset.resend",
+    defaultMessage: "Didn't get it? Check spam, or send it again.",
+  },
+  resetResendButton: {
+    id: "reset.resendButton",
+    defaultMessage: "Send it again",
+  },
+  resetResendIn: {
+    id: "reset.resendIn",
+    defaultMessage: "{s, plural, one {Send again in # second} other {Send again in # seconds}}",
+  },
+  resetNewTitle: {
+    id: "reset.newTitle",
+    defaultMessage: "Choose a new password",
+  },
+  resetSave: {
+    id: "reset.save",
+    defaultMessage: "Save password",
+  },
+  resetInvalid: {
+    id: "reset.invalid",
+    defaultMessage: "This link has expired. Request a new one.",
+  },
+  resetTooManyCodes: {
+    id: "reset.tooManyCodes",
+    defaultMessage: "Too many wrong codes. Request a new link.",
+  },
+  resetRequestNew: {
+    id: "reset.requestNew",
+    defaultMessage: "Request new link",
+  },
+  resetDone: {
+    id: "reset.done",
+    defaultMessage: "Password changed. You've been signed out everywhere else.",
+  },
+  passwordReused: {
+    id: "password.reused",
+    defaultMessage: "Choose a password you haven't used here just now.",
+  },
+  passwordTitle: {
+    id: "password.title",
+    defaultMessage: "Password",
+  },
+  passwordNew: {
+    id: "password.new",
+    defaultMessage: "New password",
+  },
+  passwordChange: {
+    id: "password.change",
+    defaultMessage: "Change password",
+  },
+  passwordSave: {
+    id: "password.save",
+    defaultMessage: "Save password",
+  },
+  passwordSignOutOthers: {
+    id: "password.signOutOthers",
+    defaultMessage: "Sign out of all other devices",
+  },
+  passwordChanged: {
+    id: "password.changed",
+    defaultMessage: "Password changed.",
+  },
+  passwordChangedOthers: {
+    id: "password.changedOthers",
+    defaultMessage: "Password changed. You've been signed out of other devices.",
+  },
+  passwordNone: {
+    id: "password.none",
+    defaultMessage: "No password. You sign in with Google.",
+  },
+  passwordLastChanged: {
+    id: "password.lastChanged",
+    defaultMessage: "Last changed {date}",
+  },
 });

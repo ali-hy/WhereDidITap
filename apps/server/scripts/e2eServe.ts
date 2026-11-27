@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -70,7 +71,7 @@ function mergeOverrides<T extends object>(list: readonly (T | undefined)[]): T {
 const secret = (bytes: number) => randomBytes(bytes).toString("base64");
 const keyRing = () => JSON.stringify({ current: "k1", keys: { k1: secret(32) } });
 
-/** N-6: what pnpm and Vite need from the caller's environment; nothing else is passed on. */
+/** N-6: what Node and Vite need from the caller's environment; nothing else is passed on. */
 const CHILD_ENV_KEYS = [
   "PATH",
   "HOME",
@@ -82,17 +83,31 @@ const CHILD_ENV_KEYS = [
   "PNPM_HOME",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
+  "SystemRoot",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
 ];
 
-/** Runs `pnpm --filter @budmon/web exec vite <args>` with only the listed environment. */
+const WEB_DIR = path.join(serverRoot(), "../web");
+
+/** Vite's bin script; its package exports `./package.json` but not the bin. */
+function viteBin(): string {
+  const pkg = createRequire(path.join(WEB_DIR, "package.json")).resolve("vite/package.json");
+  return path.join(path.dirname(pkg), "bin", "vite.js");
+}
+
+/** Runs Vite in apps/web through Node, with only the listed environment (no pnpm, no shell). */
 function vite(args: readonly string[], env: Record<string, string>): ChildProcess {
   const base: Record<string, string> = {};
   for (const key of CHILD_ENV_KEYS) {
     const value = process.env[key];
     if (value !== undefined) base[key] = value;
   }
-  return spawn("pnpm", ["--filter", "@budmon/web", "exec", "vite", ...args], {
-    cwd: path.join(serverRoot(), "../.."),
+  return spawn(process.execPath, [viteBin(), ...args], {
+    cwd: WEB_DIR,
     env: { ...base, ...env },
     stdio: "inherit",
   });
