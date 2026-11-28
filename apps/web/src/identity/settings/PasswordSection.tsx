@@ -26,9 +26,16 @@ export function PasswordSection(): JSX.Element {
   const { t, locale } = useI18n();
   const api = useApi();
   const queryClient = useQueryClient();
+  // Shown from a recent `me` (stale after 30 s, §8.1); the step-up's fresh read doesn't touch it.
   const status = createQuery(() => ({
-    queryKey: ["me"],
-    queryFn: () => api.me.get(),
+    queryKey: ["security", "password"],
+    queryFn: () =>
+      queryClient.query({
+        queryKey: ["me"],
+        queryFn: () => api.me.get(),
+        staleTime: 30_000,
+        retry: false,
+      }),
     retry: false,
     staleTime: 0,
   }));
@@ -103,8 +110,9 @@ export function PasswordSection(): JSX.Element {
       );
       if (result === undefined) return;
       setOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["me"] });
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["me"] }),
+        queryClient.invalidateQueries({ queryKey: ["security", "password"] }),
         queryClient.invalidateQueries({ queryKey: ["sessions"] }),
       ]);
       showToast({
@@ -130,6 +138,7 @@ export function PasswordSection(): JSX.Element {
         if (app.key === "PASSWORD_REQUIRED") {
           setOpen(false);
           await queryClient.invalidateQueries({ queryKey: ["me"] });
+          await queryClient.invalidateQueries({ queryKey: ["security", "password"] });
           return;
         }
       }
