@@ -1,6 +1,6 @@
 // S-5 passwords in the browser (identity LLD §8.1, F-157, F-158, F-164's password section,
-// F-166's requestConfirmation; HLD J-8, J-17; A-113): TP-5.10, TP-5.11, TP-5.15, plus extra cases
-// ending in "x". Add a password (J-18) is S-6's.
+// F-166's requestConfirmation; HLD J-8, J-17; A-113, A-115): TP-5.10, TP-5.11, TP-5.15, TP-5.19,
+// plus extra cases ending in "x". Add a password (J-18) is S-6's.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 //
 // - Reset emails come from the e2e stack's memory sender (GET /api/v1/__test/emails), filled by the
@@ -9,7 +9,7 @@
 // - The new-password field (reset page and change dialog) is found by its label `password.new`.
 // - Texts are §8.1's English; `reset.sentTitle`, `reset.resendButton`, `password.title`,
 //   `password.new` and `password.changedOthers` are A-113's, pending the owner.
-import type { APIRequestContext, Locator } from "@playwright/test";
+import type { APIRequestContext, Locator, Route } from "@playwright/test";
 import {
   catalogText,
   createUser,
@@ -20,6 +20,7 @@ import {
   signInByApi,
   signUpThroughUi,
   createInvitation,
+  enableTwoStep,
   test,
   toastWith,
   uniqueEmail,
@@ -34,6 +35,7 @@ test.describe.configure({ timeout: 120_000 });
 const NEW_PASSWORD = "copper lantern meadow";
 const RESET_SUBJECT = /^Reset your wDit password$/;
 const CHANGED_SUBJECT = /^Your wDit password was changed$/;
+const RECOVERY_USED_SUBJECT = /^A recovery code was used to sign in$/;
 const RESET_TOKEN = /\/reset-password#t=(bmp_[A-Za-z0-9_-]{43})/;
 const CONFIRM_ITS_YOU = "Confirm it's you";
 const SENT_TITLE = "Check your email";
@@ -623,5 +625,175 @@ test.describe("TP-5.15: Change password's step-up, cancel and toast", () => {
     expect((await changed).status()).toBe(200);
     await expect(changeDialog(page)).toHaveCount(0);
     await expect(toastWith(page, looseText(CHANGED_OTHERS))).toHaveCount(1);
+  });
+});
+
+// TP-5.19 (A-113, A-115): the reset page's two-step branch and the plain form's rate limit.
+test.describe("TP-5.19: the reset page with two-step, and its rate limit", () => {
+  const STEP_UP_CODE = "Code from your authenticator app";
+  const WRONG_CODE = "That code didn't work. Check your app and try again.";
+  const RESET_DONE = "Password changed. You've been signed out everywhere else.";
+
+  const saveButton = (page: Page) =>
+    page.locator("main").getByRole("button", { name: catalogText("Save password") });
+  /** One toast (F-156's list item), with its action buttons. */
+  const toastItem = (page: Page, text: RegExp) =>
+    page.locator("ol > li").filter({ has: page.getByText(text) });
+
+  /** A two-step user signed up and set up in `page` (codes acknowledged). */
+  async function twoStepUser(page: Page, request: APIRequestContext, name: string) {
+    const email = uniqueEmail();
+    const { token } = await createInvitation(request, { email });
+    await signUpThroughUi(page, token, name);
+    const { auth, codes } = await enableTwoStep(page, { acknowledge: true });
+    return { email, auth, codes };
+  }
+
+  /** Spends `codes` through auth.signIn and auth.verifyTwoStep (body delivery). */
+  async function useRecoveryCodes(request: APIRequestContext, email: string, codes: string[]) {
+    for (const recoveryCode of codes) {
+      const signIn = await request.post("/api/v1/auth/sign-in", {
+        headers: WEB_CLIENT,
+        data: { email, password: E2E_PASSWORD, tokenDelivery: "body" },
+      });
+      expect(signIn.status(), await signIn.text()).toBe(200);
+      const { challengeToken } = (await signIn.json()) as { challengeToken: string };
+      const verify = await request.post("/api/v1/auth/two-step/verify", {
+        headers: WEB_CLIENT,
+        data: { challengeToken, recoveryCode, tokenDelivery: "body" },
+      });
+      expect(verify.status(), await verify.text()).toBe(200);
+    }
+  }
+
+  /** Requests a link for `email` over the API and opens it signed out. */
+  async function openResetLink(page: Page, request: APIRequestContext, email: string) {
+    const requested = await request.post("/api/v1/auth/password-reset/request", {
+      headers: WEB_CLIENT,
+      data: { email },
+    });
+    expect(requested.status()).toBe(200);
+    const token = await resetTokenFor(request, email);
+    await page.context().clearCookies();
+    await page.goto(`/reset-password#t=${token}`);
+    await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
+  }
+
+  test("TP-5.19 (a): the two-step user's link: the field labelled 'Code from your authenticator app'; a wrong code → 'That code didn't work…' on it with the new password kept; then the right code → the home with 'Password changed. You've been signed out everywhere else.'", async ({
+    page,
+    request,
+  }) => {
+    const { email, auth } = await twoStepUser(page, request, "Reset Code Person");
+    await openResetLink(page, request, email);
+    const main = page.locator("main");
+    const codeField = main.getByLabel(catalogText(STEP_UP_CODE));
+    await expect(codeField).toBeVisible();
+    await newPasswordField(main).fill(NEW_PASSWORD);
+    await codeField.fill(auth.wrongCode());
+    const wrong = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+
+    await saveButton(page).click();
+
+    const wrongAnswer = await wrong;
+    expect(wrongAnswer.status()).toBe(400);
+    expect(await wrongAnswer.json()).toMatchObject({ code: "TWO_STEP_CODE_INVALID" });
+    await expect(main.getByText(looseText(WRONG_CODE))).toBeVisible();
+    await expect(newPasswordField(main)).toHaveValue(NEW_PASSWORD);
+
+    await codeField.fill(await auth.nextCode());
+    const right = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+    await saveButton(page).click();
+
+    expect((await right).status()).toBe(200);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect(toastWith(page, looseText(RESET_DONE))).toBeVisible();
+  });
+
+  test("TP-5.19 (b): with 3 recovery codes left, a reset with a recovery code → 'Password changed…' and a persistent 'You used a recovery code. 2 codes left.' with Create new codes", async ({
+    page,
+    request,
+  }) => {
+    await page.clock.install();
+    const { email, codes } = await twoStepUser(page, request, "Reset Recovery Person");
+    await useRecoveryCodes(request, email, codes.slice(0, 7));
+    // The 7 recovery_code_used emails queue ahead of the reset email; let them drain first.
+    await expect
+      .poll(async () => (await emailsTo(request, email, RECOVERY_USED_SUBJECT)).length, {
+        timeout: 60_000,
+        intervals: [500],
+      })
+      .toBe(7);
+    await openResetLink(page, request, email);
+    const main = page.locator("main");
+    await newPasswordField(main).fill(NEW_PASSWORD);
+    await main.getByRole("button", { name: catalogText("Use a recovery code instead") }).click();
+    await main.getByLabel(catalogText("Recovery code")).fill(codes[7] ?? "");
+    const done = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+
+    await saveButton(page).click();
+
+    const answer = await done;
+    expect(answer.status(), await answer.text()).toBe(200);
+    expect(await answer.json()).toMatchObject({ status: "signed_in", recoveryCodesLeft: 2 });
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect(toastWith(page, looseText(RESET_DONE))).toBeVisible();
+    const left = toastItem(page, looseText("You used a recovery code. 2 codes left."));
+    await expect(left).toBeVisible();
+    await expect(left.getByRole("button", { name: catalogText("Create new codes") })).toBeVisible();
+    // Persistent: still there well past the 6 s of a normal toast.
+    await page.clock.runFor(20_000);
+    await expect(left).toBeVisible();
+  });
+
+  test("TP-5.19 (c): without two-step, a 429 (Retry-After 30) → the rate-limit notice and Save password disabled; submitting again sends nothing; after 30 s it is enabled and the request is sent", async ({
+    page,
+    request,
+  }) => {
+    await page.clock.install();
+    const user = await createUser(request);
+    const confirms: string[] = [];
+    page.on("request", (r) => {
+      const path = new URL(r.url()).pathname;
+      if (r.method() === "POST" && path === "/api/v1/auth/password-reset/confirm") {
+        confirms.push(r.url());
+      }
+    });
+    const limited = async (route: Route) =>
+      route.fulfill({
+        status: 429,
+        headers: { "Retry-After": "30" },
+        contentType: "application/json",
+        body: JSON.stringify({
+          defined: true,
+          code: "RATE_LIMITED",
+          status: 429,
+          message: "Too many requests",
+          data: { retryAfterSeconds: 30 },
+        }),
+      });
+    await page.route("**/api/v1/auth/password-reset/confirm", limited);
+    await openResetLink(page, request, user.email);
+    const main = page.locator("main");
+    await expect(main.getByLabel(catalogText(STEP_UP_CODE))).toHaveCount(0);
+    await newPasswordField(main).fill(NEW_PASSWORD);
+
+    await saveButton(page).click();
+
+    const notice = main.getByRole("status").filter({ hasText: /Too many attempts/ });
+    await expect(notice).toBeVisible();
+    await expect(saveButton(page)).toBeDisabled();
+    await newPasswordField(main).press("Enter");
+    await expect(saveButton(page)).toBeDisabled();
+    expect(confirms).toHaveLength(1);
+
+    await page.unroute("**/api/v1/auth/password-reset/confirm", limited);
+    await page.clock.runFor(30_000);
+    await expect(saveButton(page)).toBeEnabled();
+    const sent = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+    await saveButton(page).click();
+
+    expect((await sent).status()).toBe(200);
+    expect(confirms).toHaveLength(2);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
   });
 });

@@ -1,6 +1,6 @@
 // Password reset through the real HTTP layer: auth.requestPasswordReset (F-70), auth.previewReset
 // (F-71) and auth.resetPassword (F-72) (identity LLD §4.6, §5.2, §6, D-8; HLD D-13). TP-5.1 to
-// TP-5.7 and TP-5.14 (A-113's edges), plus extra cases ending in "x".
+// TP-5.7, TP-5.14 (A-113's edges) and TP-5.18 (A-115's races), plus extra cases ending in "x".
 // Reset links come from resetFactory's known tokens (the email job that issues them is S-0's,
 // TP-0.18). TOTP codes come from test/support/totp.ts; the clock is fixed at T0.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
@@ -993,5 +993,110 @@ describe("TP-5.14: reset edges (A-113)", () => {
     expect(usedEvents).toHaveLength(1);
     expect(await emailJobs(api, "recovery_code_used")).toHaveLength(1);
     expect((await recoveryCodeRows(h, user.id)).filter((r) => r.used)).toHaveLength(1);
+  });
+});
+
+describe("TP-5.18: concurrent resets, changes and adds (A-115 lock order)", () => {
+  /** No 500 and no deadlock (40P01 surfaces as INTERNAL). */
+  function expectSettledCleanly(res: Awaited<ReturnType<typeof call>>): void {
+    expect(res.status).not.toBe(500);
+    if (res.status >= 400) expect(errorOf(res).code).not.toBe("INTERNAL");
+  }
+
+  const changePassword = (accessToken: string, newPassword: string) =>
+    call(
+      api.app,
+      "POST",
+      "/me/password/change",
+      { newPassword, signOutOthers: true },
+      { headers: bearer(accessToken) },
+    );
+
+  it("TP-5.18 (a): two resets with the same link and the right code, started together → one 200 and one RESET_LINK_INVALID; one new reset session; twostep.ip hit exactly once", async () => {
+    const { user } = await twoStepUser(api, { now: NOW });
+    const { token, resetId } = await linkFor(user.id);
+    await linkFor(user.id);
+    const code = codeAt(SECRET_BYTES, NOW);
+    const passwords = [NEW_PASSWORD, "copper lantern meadow"];
+
+    const results = await Promise.all(passwords.map((p) => reset(token, p, { code })));
+
+    for (const r of results) expectSettledCleanly(r);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const loser = results.find((r) => r.status === 400);
+    if (loser === undefined) throw new Error("no losing response");
+    expectLinkInvalid(loser);
+    const winner = passwords[results.findIndex((r) => r.status === 200)] ?? "";
+    expect(await passwordIs(user.id, winner)).toBe(true);
+    expect(await sessionsOf(user.id)).toEqual([
+      expect.objectContaining({ auth_method: "reset", revoked_at: null }),
+    ]);
+    expect(await limiterHits(h, ["twostep.ip"])).toEqual({ "twostep.ip": 1 });
+    expect(await kinds(user.id)).toEqual(["password_reset"]);
+    expect(await emailJobs(api, "password_changed")).toHaveLength(1);
+    expect((await resetRow(resetId))?.["used_at"]).not.toBeNull();
+  });
+
+  it("TP-5.18 (b): a reset with link 1 and me.changePassword started together → both settle without 40P01 or 500: the change first (the reset RESET_LINK_INVALID, twostep.ip not hit) or the reset first (twostep.ip hit once)", async () => {
+    const { user } = await twoStepUser(api, { now: NOW });
+    const session = await sessionFactory(h, { userId: user.id, now: NOW, confirmedAt: NOW });
+    const link1 = await linkFor(user.id);
+    await linkFor(user.id);
+
+    const [resetRes, changeRes] = await Promise.all([
+      reset(link1.token, NEW_PASSWORD, { code: codeAt(SECRET_BYTES, NOW) }),
+      changePassword(session.accessToken, "copper lantern meadow"),
+    ]);
+
+    expectSettledCleanly(resetRes);
+    expectSettledCleanly(changeRes);
+    const hits = (await limiterHits(h, ["twostep.ip"]))["twostep.ip"];
+    if (resetRes.status === 200) {
+      expect(hits).toBe(1);
+      expect((await resetRow(link1.resetId))?.["used_at"]).not.toBeNull();
+    } else {
+      expectLinkInvalid(resetRes);
+      expect(changeRes.status).toBe(200);
+      expect(hits).toBe(0);
+      expect(await passwordIs(user.id, "copper lantern meadow")).toBe(true);
+    }
+  });
+
+  it("TP-5.18 (c): a reset and me.addPassword for a Google-only user, together → one stored password; the other call PASSWORD_ALREADY_SET or RESET_LINK_INVALID", async () => {
+    const user = await googleOnlyUser();
+    const session = await sessionFactory(h, {
+      userId: user.id,
+      now: NOW,
+      confirmedAt: NOW,
+      authMethod: "google",
+    });
+    const { token } = await linkFor(user.id);
+    const viaReset = NEW_PASSWORD;
+    const viaAdd = "copper lantern meadow";
+
+    const [resetRes, addRes] = await Promise.all([
+      reset(token, viaReset),
+      call(
+        api.app,
+        "POST",
+        "/me/password/add",
+        { newPassword: viaAdd },
+        { headers: bearer(session.accessToken) },
+      ),
+    ]);
+
+    expectSettledCleanly(resetRes);
+    expectSettledCleanly(addRes);
+    const statuses = [resetRes.status, addRes.status];
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+    const other = resetRes.status === 200 ? addRes : resetRes;
+    expect(["PASSWORD_ALREADY_SET", "RESET_LINK_INVALID"]).toContain(errorOf(other).code);
+    const stored = resetRes.status === 200 ? viaReset : viaAdd;
+    expect(await passwordIs(user.id, stored)).toBe(true);
+    const { rows } = await h.executeSql(
+      "SELECT count(*)::int AS n FROM password_credentials WHERE user_id = $1",
+      [user.id],
+    );
+    expect(rows[0]?.["n"]).toBe(1);
   });
 });
