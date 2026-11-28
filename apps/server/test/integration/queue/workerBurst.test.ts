@@ -1,4 +1,4 @@
-// F-78's burst from full batches through a running general worker (platform LLD A-550): a backlog on
+// F-78's burst from full batches through a running general worker (platform LLD A-550, A-551): a backlog on
 // a batchSize-10 queue drains at the handler's speed; a batchSize-1 queue still waits the 2 s poll.
 // TP-6.18 (a) to (d) and the boss.work options of (e); createPgBoss's options are
 // test/unit/queue/createPgBoss.test.ts, defineJob's batchSize test/unit/queue/jobs.test.ts.
@@ -180,7 +180,7 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
     expect((at[2] ?? 0) - (at[1] ?? 0)).toBeGreaterThanOrEqual(1_500);
   }, 60_000);
 
-  it("TP-6.18 (d): a batch of 3 on burst whose second throws → the first and third completed, the second in retry with retry_count 1", async () => {
+  it("TP-6.18 (d): a batch of 3 on burst whose second throws → the first and third completed, the second in retry with retry_count 0 (A-551)", async () => {
     await idle(TEST_JOBS.burst.name);
     const ns = [201, THROWS, 203];
 
@@ -198,7 +198,8 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
 
     expect((await stateOf(first ?? "")).state).toBe("completed");
     expect((await stateOf(third ?? "")).state).toBe("completed");
-    expect(await stateOf(second ?? "")).toEqual({ state: "retry", retryCount: 1 });
+    // A-551: pg-boss counts the retry when it claims the job again, so 0 until then.
+    expect(await stateOf(second ?? "")).toEqual({ state: "retry", retryCount: 0 });
     expect(finishedOn(TEST_JOBS.burst.name, ns).map((f) => f.n)).toEqual([201, 203]);
   }, 60_000);
 });
