@@ -63,6 +63,7 @@ export function createPgBoss(
         ? { ca: cfg.db.sslRootCert, rejectUnauthorized: true, servername: cfg.db.host }
         : false,
     schema: "pgboss",
+    ...(mode === "general" || mode === "capture" ? { queueCacheIntervalSeconds: 5 } : {}),
     migrate: false,
     createSchema: false,
     useListenNotify: false,
@@ -136,7 +137,13 @@ export async function startWorkers(
         // 3.
         await boss.work(
           def.name,
-          { batchSize: 1, pollingIntervalSeconds: 2, includeMetadata: true, perJobResults: true },
+          {
+            batchSize: 1,
+            pollingIntervalSeconds: 2,
+            burstWhenReadyExceeds: 1,
+            includeMetadata: true,
+            perJobResults: true,
+          },
           wrapHandler(def, handler, {
             logger: c.logger,
             metrics: c.metrics,
