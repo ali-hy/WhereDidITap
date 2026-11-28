@@ -4,6 +4,7 @@
 // Setup per TP-5.16: a MockK AuthRepository; the real ConfirmationCoordinator around it; a recording
 // onMeUpdated; Dispatchers.setMain(StandardTestDispatcher) so viewModelScope runs on virtual time.
 // The step-up is answered through the coordinator as its sheet would (onValueChange, submit, cancel).
+// requestConfirmation callers launch in the test scope: advanceUntilIdle skips backgroundScope tasks.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity
 
@@ -533,14 +534,13 @@ class SecurityViewModelChangePasswordTest {
         viewModel()
         var outcome: Boolean? = null
 
-        val job = backgroundScope.launch { outcome = coordinator.requestConfirmation(ConfirmFactor.Password) }
+        launch { outcome = coordinator.requestConfirmation(ConfirmFactor.Password) }
         advanceUntilIdle()
         assertEquals(ConfirmFactor.Password, coordinator.request.value)
         confirmStepUp()
 
         assertEquals(true, outcome)
         assertNull(coordinator.request.value)
-        job.cancel()
     }
 
     @Test
@@ -548,7 +548,7 @@ class SecurityViewModelChangePasswordTest {
         viewModel()
         var cancelled: Boolean? = null
 
-        backgroundScope.launch { cancelled = coordinator.requestConfirmation(ConfirmFactor.TwoStep) }
+        launch { cancelled = coordinator.requestConfirmation(ConfirmFactor.TwoStep) }
         advanceUntilIdle()
         assertEquals(ConfirmFactor.TwoStep, coordinator.request.value)
         coordinator.cancel()
@@ -567,9 +567,9 @@ class SecurityViewModelChangePasswordTest {
         viewModel()
         val outcomes = mutableListOf<Boolean>()
 
-        backgroundScope.launch { outcomes += coordinator.requestConfirmation(ConfirmFactor.Password) }
+        launch { outcomes += coordinator.requestConfirmation(ConfirmFactor.Password) }
         advanceUntilIdle()
-        backgroundScope.launch { outcomes += coordinator.requestConfirmation(ConfirmFactor.TwoStep) }
+        launch { outcomes += coordinator.requestConfirmation(ConfirmFactor.TwoStep) }
         advanceUntilIdle()
         assertEquals("the open sheet is kept", ConfirmFactor.Password, coordinator.request.value)
         confirmStepUp()
