@@ -2,7 +2,7 @@
 module: platform
 doc: lld
 status: approved # draft | in-review | approved
-version: 1.59
+version: 1.60
 hld_version: 1.3.1
 author: planner
 approved_by: the user (project owner), delegated auto-approval
@@ -223,6 +223,7 @@ Nothing in that list changes application code (D-29 rule 2).
 | 1.57    | 2026-11-21 | Implementation-time amendment A-545 (identity S-4 CI): per-region `<Suspense>` inside pages so a query can't swap out the page's `<h1>`; `keepFocus` recorded as the MutationObserver guard. New TP-11.40. |
 | 1.58    | 2026-11-21 | Implementation-time amendment A-546 (identity S-4 code review): the navigation focus wait yields to the first key or pointer press. New TP-11.41. |
 | 1.59    | 2026-11-28 | Implementation-time amendment A-547 (identity S-5, via identity A-113): `e2e:serve` runs Vite through `process.execPath` instead of spawning `pnpm`, so it starts on Windows. No new test case. |
+| 1.60    | 2026-11-28 | Implementation-time amendment A-548 (identity S-5, via identity A-114): `AppPasswordField` gains `fieldModifier`, as A-538 gave `AppTextField`. No new test case. |
 
 ## Amendments
 
@@ -771,6 +772,7 @@ Nothing in that list changes application code (D-29 rule 2).
 | A-545 | Identity S-4 TP-4.49 (b) in CI (engineer b7b2591; via the coordinator): Sign-in & security's `<h1>` was focused at about 515 ms, then removed and re-added twice (531, 537 ms), leaving focus on `BODY` | **Likely root cause, consistent with `@tanstack/solid-query` 5.104's source (not yet confirmed in a browser):** `query.data` is a Proxy over a `createResource`, so a page reading it on first load can suspend the nearest `<Suspense>`; with none inside the page, the route-level boundary swaps the page out and back once per query (here `me` and `sessions`). **Rule (F-204):** a `<Suspense>` per data region inside each page, below the `<h1>`, with the region's loading state as fallback. **`keepFocus` (A-544) recorded as built in b7b2591:** a `MutationObserver` for up to 3 s, refocusing `main h1` whenever focus is on `BODY`, stopping at the first key or pointer press; kept as a guard. Files: `apps/web/src/identity/settings/SecurityPage.tsx`, `TwoStepSection.tsx`; fixture `apps/web/src/fixtures/QueryHeadingFixture.tsx` (+ `routes.tsx`, gallery link). (A-543 and v1.55 belong to the ktlint session.) | F-204, F-216, fixtures table; TP-11.40 | none | planner decision |
 | A-546 | Identity S-4 code review m-2 (via identity A-111): `focusNewHeading`'s wait of up to 2 s doesn't stop on user input, so a late `<h1>` can take focus from a field the user already clicked | **The wait ends at the first `keydown` or `pointerdown`** (capture phase, on `document`) after the navigation: no focus change and no `keepFocus` then; the title is still announced when the heading appears. File: `apps/web/src/router.tsx`; fixture option `?field=1` in `SlowHeadingFixture.tsx` with a gallery link. | F-216, fixtures table; TP-11.41 | none | planner decision |
 | A-547 | Identity S-5 test-architect (via identity A-113): F-222's `spawn("pnpm", …)` has no shell, and on Windows only `pnpm.cmd` exists, so `e2e:serve` can't build or serve the web app on the owner's laptop (HLD D-29) | **Vite runs without `pnpm` or a shell:** step 3's build and preview spawn `process.execPath` with `[<vite's bin>, ...args]`, where `<vite's bin>` = `path.join(path.dirname(createRequire(path.join(<apps/web>, "package.json")).resolve("vite/package.json")), "bin", "vite.js")` (vite exports `./package.json`, not its bin), `cwd` = `apps/web`, `stdio: "inherit"`, no `shell`. The child environment keeps the allow-list rule (only listed keys pass), with `SystemRoot`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` added (absent on Linux and macOS, so nothing changes there). Arguments, ports, the build's environment and shutdown are as before. File: `apps/server/scripts/e2eServe.ts`. | F-222 | none | planner decision |
+| A-548 | Identity S-5 build (Android f2e1fa4, via identity A-114): the change-password sheet must focus its new-password field on open, but A-538 gave only `AppTextField` a `fieldModifier` ("`AppPasswordField` doesn't gain it") | **Recorded as built:** `AppPasswordField(…, fieldModifier: Modifier = Modifier)`, the last parameter, passed unchanged to the inner `AppTextField`'s `fieldModifier`; `modifier` still sizes and places the whole field. It defaults to `Modifier`, so existing callers are unchanged. This replaces A-538's last sentence. | A-538 | none | planner decision |
 
 ## 1. Deviations from the HLD, and decisions the HLD left open
 
