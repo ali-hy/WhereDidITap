@@ -79,8 +79,6 @@ const CHILD_ENV_KEYS = [
   "LANG",
   "LC_ALL",
   "CI",
-  "COREPACK_HOME",
-  "PNPM_HOME",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "SystemRoot",

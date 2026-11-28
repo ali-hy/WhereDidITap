@@ -89,7 +89,7 @@ export async function previewReset(
   const token = parseToken("reset", input.token);
   if (token === null) throw new ResetLinkInvalidError();
   const pool = deps.database.handle;
-  const row = await resetsRepo.findByTokenHashForUpdate(pool, hashToken(token));
+  const row = await resetsRepo.findByTokenHash(pool, hashToken(token));
   if (!isLive(row, deps.clock.now().epochMilliseconds)) throw new ResetLinkInvalidError();
   const user = await usersRepo.findById(pool, row.userId);
   if (user === null || (await isClosed(pool, user))) throw new ResetLinkInvalidError();
@@ -129,9 +129,9 @@ export async function resetPassword(
 
   // Outside the transaction: the policy and the slow hash.
   const pool = deps.database.handle;
-  const preRow = await resetsRepo.findByTokenHashForUpdate(pool, tokenHash);
+  const preRow = await resetsRepo.findByTokenHash(pool, tokenHash);
   const preUser = preRow === null ? null : await usersRepo.findById(pool, preRow.userId);
-  if (preUser === null) throw new ResetLinkInvalidError();
+  if (preRow === null || preUser === null) throw new ResetLinkInvalidError();
   enforcePolicy(deps, input.newPassword, preUser.email);
   const hash = await deps.hasher.hash(input.newPassword);
 
@@ -139,10 +139,13 @@ export async function resetPassword(
     deps.database,
     async (tx): Promise<ResetResult> => {
       const now = deps.clock.now();
-      const row = await resetsRepo.findByTokenHashForUpdate(tx, tokenHash);
-      if (!isLive(row, now.epochMilliseconds)) throw new ResetLinkInvalidError();
-      const user = await usersRepo.findById(tx, row.userId, { lock: true });
+      // Lock order: the user, then the reset row.
+      const user = await usersRepo.findById(tx, preRow.userId, { lock: true });
       if (user === null || (await isClosed(tx, user))) throw new ResetLinkInvalidError();
+      const row = await resetsRepo.findByTokenHashForUpdate(tx, tokenHash);
+      if (!isLive(row, now.epochMilliseconds) || row.userId !== user.id) {
+        throw new ResetLinkInvalidError();
+      }
 
       const twoStep = await twoStepRepo.get(tx, user.id);
       let recoveryUsed = false;
@@ -202,8 +205,8 @@ export async function resetPassword(
 }
 
 /** The principal's own user row, locked. */
-async function ownUser(tx: DbHandle, principal: Principal): Promise<UserRow> {
-  const user = await usersRepo.findById(tx, principal.userId, { lock: true });
+async function ownUser(tx: DbHandle, principal: Principal, lock: boolean): Promise<UserRow> {
+  const user = await usersRepo.findById(tx, principal.userId, { lock });
   if (user === null) throw new UnauthenticatedError();
   return user;
 }
@@ -215,21 +218,26 @@ export async function changePassword(
   input: { newPassword: string; signOutOthers: boolean },
   req: Pick<ReqInfo, "clientKind" | "tracker">,
 ): Promise<{ revokedOthers: number }> {
+  // Outside the transaction: the step-up, the checks and the slow hash.
+  const pool = deps.database.handle;
+  await requireConfirmedTx(deps, pool, principal);
+  const pre = await ownUser(pool, principal, false);
+  const preCurrent = await credentialsRepo.getPasswordHash(pool, pre.id);
+  if (preCurrent === null) throw new PasswordRequiredError();
+  enforcePolicy(deps, input.newPassword, pre.email);
+  if (await deps.hasher.verify(preCurrent.hash, input.newPassword)) throw new PasswordReusedError();
+  const hash = await deps.hasher.hash(input.newPassword);
+
   return withTransaction(
     deps.database,
     async (tx) => {
       await requireConfirmedTx(deps, tx, principal);
-      const user = await ownUser(tx, principal);
+      const user = await ownUser(tx, principal, true);
+      const now = deps.clock.now();
+      await resetsRepo.invalidateOthers(tx, user.id, null, toDate(now));
       const current = await credentialsRepo.getPasswordHash(tx, user.id);
       if (current === null) throw new PasswordRequiredError();
-      enforcePolicy(deps, input.newPassword, user.email);
-      if (await deps.hasher.verify(current.hash, input.newPassword)) {
-        throw new PasswordReusedError();
-      }
-      const hash = await deps.hasher.hash(input.newPassword);
-      const now = deps.clock.now();
       await credentialsRepo.upsertPassword(tx, user.id, hash);
-      await resetsRepo.invalidateOthers(tx, user.id, null, toDate(now));
       const revokedOthers = input.signOutOthers
         ? await revokeAllSessionsTx(deps, tx, user.id, "password_changed", now, principal.sessionId)
         : 0;
@@ -253,18 +261,25 @@ export async function addPassword(
   input: { newPassword: string },
   req: Pick<ReqInfo, "clientKind" | "tracker">,
 ): Promise<void> {
+  const pool = deps.database.handle;
+  await requireConfirmedTx(deps, pool, principal);
+  const pre = await ownUser(pool, principal, false);
+  if ((await credentialsRepo.getPasswordHash(pool, pre.id)) !== null) {
+    throw new PasswordAlreadySetError();
+  }
+  enforcePolicy(deps, input.newPassword, pre.email);
+  const hash = await deps.hasher.hash(input.newPassword);
+
   await withTransaction(
     deps.database,
     async (tx) => {
       await requireConfirmedTx(deps, tx, principal);
-      const user = await ownUser(tx, principal);
+      const user = await ownUser(tx, principal, true);
+      await resetsRepo.invalidateOthers(tx, user.id, null, toDate(deps.clock.now()));
       if ((await credentialsRepo.getPasswordHash(tx, user.id)) !== null) {
         throw new PasswordAlreadySetError();
       }
-      enforcePolicy(deps, input.newPassword, user.email);
-      const hash = await deps.hasher.hash(input.newPassword);
       await credentialsRepo.upsertPassword(tx, user.id, hash);
-      await resetsRepo.invalidateOthers(tx, user.id, null, toDate(deps.clock.now()));
       await recordSecurityEvent(deps, tx, {
         userId: user.id,
         kind: "password_added",

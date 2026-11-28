@@ -231,12 +231,19 @@ export function ResetPasswordPage(): JSX.Element {
                   noValidate
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (gate.blockedFor() > 0) return;
                     void save({});
                   }}
                 >
                   {passwordField()}
                   <div data-button-row>
-                    <Button variant="primary" type="submit" fullWidth busy={busy()}>
+                    <Button
+                      variant="primary"
+                      type="submit"
+                      fullWidth
+                      busy={busy()}
+                      disabled={gate.blockedFor() > 0}
+                    >
                       {t(m.resetSave)}
                     </Button>
                   </div>

@@ -73,7 +73,10 @@ export function PasswordSection(): JSX.Element {
         queryFn: () => api.me.get(),
         staleTime: 0,
       });
-      if (!me.hasPassword) return;
+      if (!me.hasPassword) {
+        await queryClient.invalidateQueries({ queryKey: ["security", "password"] });
+        return;
+      }
       if (me.confirmedUntil === null) {
         const confirmed = await requestConfirmation(me.twoStep.enabled ? "two_step" : "password");
         if (!confirmed) return;

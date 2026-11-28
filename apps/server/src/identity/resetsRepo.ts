@@ -41,6 +41,15 @@ export async function findById(h: DbHandle, id: string): Promise<ResetRow | null
   return rows[0] === undefined ? null : toRow(rows[0]);
 }
 
+export async function findByTokenHash(h: DbHandle, hash: Buffer): Promise<ResetRow | null> {
+  const { rows } = await h.executeSql(
+    `SELECT ${COLUMNS} FROM password_resets WHERE token_hash = $1`,
+    [hash],
+  );
+  return rows[0] === undefined ? null : toRow(rows[0]);
+}
+
+/** Inside a transaction only: the row stays locked until it ends. */
 export async function findByTokenHashForUpdate(
   h: DbHandle,
   hash: Buffer,
