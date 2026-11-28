@@ -1,4 +1,5 @@
-// F-70 defineJob, F-71 createJobRegistry, F-72 assertPayloadSafe. TP-6.1 to TP-6.3, plus extra
+// F-70 defineJob, F-71 createJobRegistry, F-72 assertPayloadSafe. TP-6.1 to TP-6.3, TP-6.18 (f)
+// (A-550's batchSize), plus extra
 // cases TP-6.22x. IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { CANARIES } from "@budmon/test-support";
 import { describe, expect, it } from "vitest";
@@ -64,6 +65,23 @@ describe("TP-6.22x: defineJob, further cases (F-70)", () => {
     });
 
     expect(def).toMatchObject({ cron: "*/10 * * * *", retryLimit: 2, policy: "singleton" });
+  });
+});
+
+describe("TP-6.18 (f): defineJob's batchSize (F-70, A-550)", () => {
+  it.each([0, 21, 1.5])("TP-6.18 (f): batchSize %s → TypeError", (batchSize) => {
+    expect(() => defineJob({ name: "test.batch", role: "general", payload, batchSize })).toThrow(
+      TypeError,
+    );
+  });
+
+  it("TP-6.18x: batchSize defaults to 1; 1 and 20 are accepted", () => {
+    expect(defineJob({ name: "test.batch", role: "general", payload }).batchSize).toBe(1);
+    for (const batchSize of [1, 20]) {
+      expect(defineJob({ name: "test.batch", role: "general", payload, batchSize }).batchSize).toBe(
+        batchSize,
+      );
+    }
   });
 });
 
