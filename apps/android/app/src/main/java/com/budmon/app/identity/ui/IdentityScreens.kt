@@ -72,6 +72,8 @@ import com.budmon.app.core.error.ErrorMessages
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.ForgotPasswordState
+import com.budmon.app.identity.ForgotPasswordViewModel
 import com.budmon.app.identity.IdentityErrorMessages
 import com.budmon.app.identity.InvitationLinkParser
 import com.budmon.app.identity.InvitationPreview
@@ -133,7 +135,7 @@ internal fun Page(
 @Composable
 internal fun isolated(value: String): String = BidiFormatter.getInstance().unicodeWrap(value)
 
-private fun formatDate(at: Instant?): String =
+internal fun formatDate(at: Instant?): String =
     if (at == null) {
         ""
     } else {
@@ -152,6 +154,7 @@ fun SignInScreen(
     onHaveLink: () -> Unit,
     onPrivacy: () -> Unit,
     modifier: Modifier = Modifier,
+    onForgot: () -> Unit = {},
 ) {
     Page(modifier) {
         Heading(stringResource(R.string.signin_title))
@@ -183,6 +186,7 @@ fun SignInScreen(
             readOnly = form.busy,
             contentType = ContentType.Password,
         )
+        AppButton(stringResource(R.string.signin_forgot), onForgot, variant = AppButtonVariant.Tertiary)
         AppButton(stringResource(R.string.signin_submit), onSubmit, Modifier.fillMaxWidth(), busy = form.busy)
         Text(stringResource(R.string.signin_invite_only), color = MaterialTheme.colorScheme.onSurfaceVariant)
         AppButton(stringResource(R.string.signin_have_link), onHaveLink, Modifier.fillMaxWidth(), AppButtonVariant.Secondary)
@@ -767,6 +771,61 @@ fun SignOutDialog(
     )
 }
 
+/** Forgot password: the email form, then the "check your email" state with its resend countdown. */
+@Composable
+fun ForgotPasswordScreen(
+    state: ForgotPasswordState,
+    onEmailChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onResend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Page(modifier) {
+        val sentTo = state.sentTo
+        if (sentTo == null) {
+            Heading(stringResource(R.string.reset_title))
+            AppTextField(
+                value = state.email,
+                onValueChange = onEmailChange,
+                label = stringResource(R.string.signin_email),
+                error = state.emailError?.let { stringResource(it) },
+                keyboardType = KeyboardType.Email,
+                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                imeAction = ImeAction.Done,
+                readOnly = state.busy,
+                contentType = ContentType.EmailAddress,
+            )
+            state.formError?.let { ErrorLine(uiString(it)) }
+            AppButton(stringResource(R.string.reset_submit), onSubmit, Modifier.fillMaxWidth(), busy = state.busy)
+        } else {
+            Heading(stringResource(R.string.reset_sent_title))
+            Text(stringResource(R.string.reset_sent, isolated(sentTo)))
+            Text(stringResource(R.string.reset_resend), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            state.formError?.let { ErrorLine(uiString(it)) }
+            AppButton(
+                stringResource(R.string.reset_resend_button),
+                onResend,
+                Modifier.fillMaxWidth(),
+                AppButtonVariant.Secondary,
+                enabled = state.resendIn == 0 && !state.busy,
+            )
+            if (state.resendIn > 0) {
+                Text(pluralStringResource(R.plurals.reset_resend_in, state.resendIn, state.resendIn))
+            }
+        }
+    }
+}
+
+@Composable
+fun ForgotPasswordRoute(viewModel: ForgotPasswordViewModel) {
+    ForgotPasswordScreen(
+        state = viewModel.state,
+        onEmailChange = viewModel::onEmailChange,
+        onSubmit = viewModel::submit,
+        onResend = viewModel::resend,
+    )
+}
+
 /** The sign-in route: the form from [viewModel], and the other-user dialog. */
 @Composable
 fun SignInRoute(
@@ -778,6 +837,7 @@ fun SignInRoute(
     onHaveLink: () -> Unit,
     onPrivacy: () -> Unit,
     onTwoStep: (TwoStepChallenge) -> Unit = {},
+    onForgot: (email: String) -> Unit = {},
 ) {
     val form = viewModel.form
     SignInScreen(
@@ -789,6 +849,7 @@ fun SignInRoute(
         onSubmit = { viewModel.submit(isOnline, savePassword, onSignedIn, onTwoStep) },
         onHaveLink = onHaveLink,
         onPrivacy = onPrivacy,
+        onForgot = { onForgot(form.email) },
     )
     form.ownerDialog?.let { count ->
         OutboxOwnerDialog(

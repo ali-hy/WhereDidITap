@@ -1,5 +1,5 @@
 // F-204: suspend wrappers for me.get, auth.signUpOptions, invitations.preview and accept (S-1),
-// sign-in and sign-out (S-3), and two-step verification (S-4).
+// sign-in and sign-out (S-3), two-step verification (S-4), and password reset and change (S-5).
 package com.budmon.app.identity
 
 import android.os.Build
@@ -54,6 +54,9 @@ data class Me(
     val twoStepEnabled: Boolean = false,
     val recoveryCodesLeft: Int = 0,
     val codesAcknowledged: Boolean = true,
+    val hasPassword: Boolean = false,
+    val passwordUpdatedAt: Instant? = null,
+    val confirmedUntil: Instant? = null,
 )
 
 /** What the two-step screen needs from the first factor; [password] lets it offer to save it. */
@@ -132,8 +135,11 @@ constructor(
 
     private fun url(path: String): HttpUrl = apiRoot(baseUrl).resolve(path)!!
 
-    /** Runs [request]; a 2xx body is returned as JSON, anything else throws [ApiException]. */
-    private suspend fun call(request: Request): JsonObject {
+    /** Runs [request]; a 2xx body is returned as JSON (or ignored with [readBody] false), anything else throws [ApiException]. */
+    private suspend fun call(
+        request: Request,
+        readBody: Boolean = true,
+    ): JsonObject {
         val (code, body) =
             try {
                 withContext(Dispatchers.IO) {
@@ -147,6 +153,7 @@ constructor(
                 throw ApiException(ApiError.Network)
             }
         if (code in 200..299) {
+            if (!readBody) return JsonObject(emptyMap())
             return try {
                 json.parseToJsonElement(body.toString(Charsets.UTF_8)).jsonObject
             } catch (_: IllegalArgumentException) {
@@ -193,6 +200,9 @@ constructor(
             twoStepEnabled = twoStep?.flag("enabled") ?: false,
             recoveryCodesLeft = (twoStep?.get("recoveryCodesLeft") as? JsonPrimitive)?.intOrNull ?: 0,
             codesAcknowledged = twoStep?.get("codesAcknowledged")?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: true,
+            hasPassword = o.flag("hasPassword"),
+            passwordUpdatedAt = o.strOrNull("passwordUpdatedAt")?.let(::parseInstant),
+            confirmedUntil = o.strOrNull("confirmedUntil")?.let(::parseInstant),
         )
     }
 
@@ -377,6 +387,24 @@ constructor(
 
     suspend fun twoStepReplaceConfirm(code: String) {
         call(post("me/two-step/replace/confirm", buildJsonObject { put("code", code) }))
+    }
+
+    /** Asks for a reset link; any 2xx is success and the body isn't read. */
+    suspend fun requestPasswordReset(email: String) {
+        call(post("auth/password-reset/request", buildJsonObject { put("email", email) }), readBody = false)
+    }
+
+    /** `me.changePassword`; returns how many other sessions it ended (0 when the answer lacks it). */
+    suspend fun changePassword(
+        newPassword: String,
+        signOutOthers: Boolean,
+    ): Int {
+        val body =
+            buildJsonObject {
+                put("newPassword", newPassword)
+                put("signOutOthers", signOutOthers)
+            }
+        return (call(post("me/password/change", body))["revokedOthers"] as? JsonPrimitive)?.intOrNull ?: 0
     }
 
     /** Stores the session, the device token and the email, once the owner check allowed it. */

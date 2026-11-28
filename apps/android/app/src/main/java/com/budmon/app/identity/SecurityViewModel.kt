@@ -15,7 +15,11 @@ import com.budmon.app.core.network.ApiError
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import javax.inject.Inject
+
+private const val MIN_PASSWORD = 12
+private const val MAX_PASSWORD = 128
 
 data class TurnOffFormState(
     val useRecovery: Boolean = false,
@@ -29,8 +33,21 @@ data class TurnOffFormState(
     override fun toString(): String = "TurnOffFormState(useRecovery=$useRecovery, busy=$busy)"
 }
 
+/** The change-password sheet; [password] is what is being typed. */
+data class ChangePasswordFormState(
+    val password: String = "",
+    val signOutOthers: Boolean = true,
+    @StringRes val error: Int? = null,
+    val formError: UiText? = null,
+    val busy: Boolean = false,
+) {
+    override fun toString(): String = "ChangePasswordFormState(signOutOthers=$signOutOthers, busy=$busy)"
+}
+
 data class SecurityState(
     val turnOff: TurnOffFormState? = null,
+    val changePassword: ChangePasswordFormState? = null,
+    val opening: Boolean = false,
     val newCodes: List<String>? = null,
     val acknowledged: Boolean = false,
     val busy: Boolean = false,
@@ -206,6 +223,113 @@ class SecurityViewModel
         fun leaveNewCodes(onMeUpdated: (Me) -> Unit) {
             state = state.copy(newCodes = null, acknowledged = false)
             refresh(onMeUpdated)
+        }
+
+        /** J-17: a fresh `me`, the step-up if it lapsed, then the change-password sheet. */
+        fun openChangePassword(onMeUpdated: (Me) -> Unit) {
+            if (state.opening || state.changePassword != null) return
+            state = state.copy(opening = true)
+            viewModelScope.launch {
+                try {
+                    val me = repository.getMe()
+                    onMeUpdated(me)
+                    if (!me.hasPassword) return@launch
+                    if (me.confirmedUntil == null) {
+                        val factor = if (me.twoStepEnabled) ConfirmFactor.TwoStep else ConfirmFactor.Password
+                        if (!confirmation.requestConfirmation(factor)) return@launch
+                    }
+                    state = state.copy(changePassword = ChangePasswordFormState())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val error = (e as? ApiException)?.error ?: ApiError.Unknown
+                    state = state.copy(message = IdentityErrorMessages.forError(error, Operation.Read))
+                } finally {
+                    state = state.copy(opening = false)
+                }
+            }
+        }
+
+        fun dismissChangePassword() {
+            if (state.changePassword?.busy == true) return
+            state = state.copy(changePassword = null)
+        }
+
+        fun onNewPasswordChange(value: String) {
+            val form = state.changePassword ?: return
+            state = state.copy(changePassword = form.copy(password = value, error = null, formError = null))
+        }
+
+        fun onSignOutOthersChange(value: Boolean) {
+            val form = state.changePassword ?: return
+            state = state.copy(changePassword = form.copy(signOutOthers = value))
+        }
+
+        fun submitChangePassword(onMeUpdated: (Me) -> Unit) {
+            val form = state.changePassword ?: return
+            if (form.busy) return
+            val length = form.password.codePointCount(0, form.password.length)
+            val tooShort = length < MIN_PASSWORD
+            if (tooShort || length > MAX_PASSWORD) {
+                state =
+                    state.copy(
+                        changePassword =
+                            form.copy(
+                                error = if (tooShort) R.string.password_too_short else R.string.password_too_long,
+                                formError = null,
+                            ),
+                    )
+                return
+            }
+            state = state.copy(changePassword = form.copy(busy = true, error = null, formError = null))
+            viewModelScope.launch {
+                try {
+                    // A step-up that lapsed while typing opens its sheet; then this runs again as typed.
+                    val sent = confirmation.withConfirmation { repository.changePassword(form.password, form.signOutOthers) }
+                    if (sent != null) {
+                        val text = if (form.signOutOthers) R.string.password_changed_others else R.string.password_changed
+                        state = state.copy(changePassword = null, message = UiText(text))
+                        refresh(onMeUpdated)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failChangePassword(e, onMeUpdated)
+                } finally {
+                    state.changePassword?.let { state = state.copy(changePassword = it.copy(busy = false)) }
+                }
+            }
+        }
+
+        private fun failChangePassword(
+            e: Exception,
+            onMeUpdated: (Me) -> Unit,
+        ) {
+            val form = state.changePassword ?: return
+            val error = (e as? ApiException)?.error ?: ApiError.Unknown
+            val key = (error as? ApiError.Defined)?.key
+            val tooWeak =
+                if (key == "PASSWORD_TOO_WEAK") {
+                    when ((error as ApiError.Defined).data?.get("reason")?.let { (it as? JsonPrimitive)?.content }) {
+                        "too_short" -> R.string.password_too_short
+                        "too_long" -> R.string.password_too_long
+                        "common" -> R.string.password_common
+                        "contains_email" -> R.string.password_contains_email
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+            state =
+                when {
+                    tooWeak != null -> state.copy(changePassword = form.copy(error = tooWeak))
+                    key == "PASSWORD_REUSED" -> state.copy(changePassword = form.copy(error = R.string.password_reused))
+                    key == "PASSWORD_REQUIRED" -> {
+                        refresh(onMeUpdated)
+                        state.copy(changePassword = null)
+                    }
+                    else -> state.copy(changePassword = form.copy(formError = IdentityErrorMessages.forError(error, Operation.Mutation)))
+                }
         }
 
         /** After an authenticator replacement: the confirmation shows here. */

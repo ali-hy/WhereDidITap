@@ -54,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.FilterQuality
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.budmon.app.R
+import com.budmon.app.identity.ChangePasswordFormState
 import com.budmon.app.identity.ConfirmFactor
 import com.budmon.app.identity.ConfirmFormState
 import com.budmon.app.identity.ConfirmationCoordinator
@@ -130,7 +132,7 @@ private fun rememberFieldFocus(vararg keys: Any?): FocusRequester {
 }
 
 @Composable
-private fun ErrorLine(text: String) {
+internal fun ErrorLine(text: String) {
     Text(
         text,
         color = MaterialTheme.colorScheme.error,
@@ -509,7 +511,7 @@ fun TwoStepSetupRoute(
 
 // ---- Sign-in & security: the two-step section (F-214) ----
 
-/** The two-step section: status, and the actions that fit it. */
+/** The password section, then the two-step section: status, and the actions that fit it. */
 @Composable
 fun SecurityScreen(
     me: Me,
@@ -518,8 +520,16 @@ fun SecurityScreen(
     onReplace: () -> Unit,
     onCreateCodes: () -> Unit,
     modifier: Modifier = Modifier,
+    onChangePassword: () -> Unit = {},
 ) {
     Page(modifier) {
+        Heading(stringResource(R.string.password_title))
+        if (me.hasPassword) {
+            me.passwordUpdatedAt?.let { Text(stringResource(R.string.password_last_changed, formatDate(it))) }
+            AppButton(stringResource(R.string.password_change), onChangePassword, variant = AppButtonVariant.Secondary)
+        } else {
+            Text(stringResource(R.string.password_none))
+        }
         Heading(stringResource(R.string.twostep_title))
         Text(stringResource(if (me.twoStepEnabled) R.string.twostep_status_on else R.string.twostep_status_off))
         if (me.twoStepEnabled) {
@@ -534,6 +544,69 @@ fun SecurityScreen(
             AppButton(stringResource(R.string.twostep_create_new), onCreateCodes, variant = AppButtonVariant.Secondary)
         } else {
             AppButton(stringResource(R.string.twostep_turn_on), onTurnOn, variant = AppButtonVariant.Secondary)
+        }
+    }
+}
+
+/** Change password (J-17): the new password and whether to sign out the other devices. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChangePasswordSheet(
+    form: ChangePasswordFormState,
+    onPasswordChange: (String) -> Unit,
+    onSignOutOthersChange: (Boolean) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val focus = rememberFieldFocus()
+    // A stable lambda: the saved state is keyed on it, and a new one would re-create the sheet.
+    val busy = rememberUpdatedState(form.busy)
+    val confirmChange = remember { { value: SheetValue -> value != SheetValue.Hidden || !busy.value } }
+    val sheetState = rememberModalBottomSheetState(confirmValueChange = confirmChange)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !form.busy),
+    ) {
+        // Back is swallowed while the request is in flight.
+        BackHandler(enabled = form.busy) {}
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Heading(stringResource(R.string.password_change))
+            AppPasswordField(
+                value = form.password,
+                onValueChange = onPasswordChange,
+                label = stringResource(R.string.password_new),
+                hint = stringResource(R.string.setup_password_hint),
+                error = form.error?.let { stringResource(it) },
+                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                readOnly = form.busy,
+                contentType = ContentType.NewPassword,
+                fieldModifier = Modifier.focusRequester(focus),
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = form.signOutOthers,
+                        enabled = !form.busy,
+                        role = Role.Checkbox,
+                        onValueChange = onSignOutOthersChange,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(checked = form.signOutOthers, onCheckedChange = null)
+                Text(stringResource(R.string.password_sign_out_others))
+            }
+            form.formError?.let { ErrorLine(uiString(it)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton(stringResource(R.string.password_save), onSave, busy = form.busy)
+                AppButton(stringResource(R.string.confirm_cancel), onDismiss, variant = AppButtonVariant.Secondary, enabled = !form.busy)
+            }
         }
     }
 }
@@ -638,7 +711,17 @@ fun SecurityRoute(
                     onTurnOff = viewModel::openTurnOff,
                     onReplace = onReplace,
                     onCreateCodes = { viewModel.createNewCodes(onMeUpdated) },
+                    onChangePassword = { viewModel.openChangePassword(onMeUpdated) },
                 )
+                state.changePassword?.let { form ->
+                    ChangePasswordSheet(
+                        form = form,
+                        onPasswordChange = viewModel::onNewPasswordChange,
+                        onSignOutOthersChange = viewModel::onSignOutOthersChange,
+                        onSave = { viewModel.submitChangePassword(onMeUpdated) },
+                        onDismiss = viewModel::dismissChangePassword,
+                    )
+                }
                 state.turnOff?.let { form ->
                     TurnOffTwoStepDialog(
                         form = form,

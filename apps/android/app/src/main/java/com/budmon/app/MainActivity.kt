@@ -35,6 +35,7 @@ import androidx.navigation.navArgument
 import androidx.navigation.navigation
 import com.budmon.app.core.update.UpdateState
 import com.budmon.app.identity.ConfirmationCoordinator
+import com.budmon.app.identity.ForgotPasswordViewModel
 import com.budmon.app.identity.InviteViewModel
 import com.budmon.app.identity.RecoveryCodesNotice
 import com.budmon.app.identity.SecurityViewModel
@@ -46,6 +47,7 @@ import com.budmon.app.identity.SignedOutReason
 import com.budmon.app.identity.TwoStepSetupViewModel
 import com.budmon.app.identity.TwoStepViewModel
 import com.budmon.app.identity.ui.ConfirmItsYouHost
+import com.budmon.app.identity.ui.ForgotPasswordRoute
 import com.budmon.app.identity.ui.HomeRoute
 import com.budmon.app.identity.ui.InvitationLinkRoute
 import com.budmon.app.identity.ui.InviteFlowRoute
@@ -229,6 +231,7 @@ class MainActivity : ComponentActivity() {
                 composable(ROUTE_SIGN_IN) { entry ->
                     // The challenge goes to a graph-scoped view model, never into the route.
                     val twoStep: TwoStepViewModel = hiltViewModel(remember(entry) { nav.getBackStackEntry(ROUTE_SIGNED_OUT) })
+                    val forgot: ForgotPasswordViewModel = hiltViewModel(remember(entry) { nav.getBackStackEntry(ROUTE_SIGNED_OUT) })
                     SignInRoute(
                         viewModel = hiltViewModel<SignInViewModel>(),
                         reason = reason,
@@ -241,7 +244,15 @@ class MainActivity : ComponentActivity() {
                             twoStep.start(it)
                             nav.navigate(ROUTE_TWO_STEP)
                         },
+                        onForgot = {
+                            forgot.start(it)
+                            nav.navigate(ROUTE_FORGOT_PASSWORD)
+                        },
                     )
+                }
+                composable(ROUTE_FORGOT_PASSWORD) { entry ->
+                    val forgot: ForgotPasswordViewModel = hiltViewModel(remember(entry) { nav.getBackStackEntry(ROUTE_SIGNED_OUT) })
+                    ForgotPasswordRoute(viewModel = forgot)
                 }
                 composable(ROUTE_TWO_STEP) { entry ->
                     val twoStep: TwoStepViewModel = hiltViewModel(remember(entry) { nav.getBackStackEntry(ROUTE_SIGNED_OUT) })
@@ -317,6 +328,7 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_SIGNED_IN = "signed_in"
         const val ROUTE_HOME = "home"
         const val ROUTE_TWO_STEP = "two_step"
+        const val ROUTE_FORGOT_PASSWORD = "forgot_password"
         const val ROUTE_SECURITY = "settings/security"
         const val ROUTE_SECURITY_PATTERN = "settings/security?newCodes={newCodes}"
         const val ROUTE_TWO_STEP_SETUP = "settings/two_step"

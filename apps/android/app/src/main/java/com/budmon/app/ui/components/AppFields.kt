@@ -122,6 +122,7 @@ fun AppPasswordField(
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Done,
     readOnly: Boolean = false,
     contentType: ContentType? = null,
+    fieldModifier: Modifier = Modifier,
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
     val toggleName = stringResource(if (shown) R.string.ui_password_hide_label else R.string.ui_password_show_label)
@@ -137,6 +138,7 @@ fun AppPasswordField(
         imeAction = imeAction,
         readOnly = readOnly,
         contentType = contentType,
+        fieldModifier = fieldModifier,
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         trailing = {
             TextButton(

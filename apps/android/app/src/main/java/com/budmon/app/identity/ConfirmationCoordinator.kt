@@ -65,6 +65,13 @@ class ConfirmationCoordinator
             }
         }
 
+        /** Opens the sheet for [factor] with no failing call; true once confirmed (S-5, J-17). */
+        suspend fun requestConfirmation(factor: ConfirmFactor): Boolean {
+            // The Google factor arrives with S-6.
+            if (factor == ConfirmFactor.Google) return false
+            return ask(factor)
+        }
+
         private fun factorOf(error: ApiError): ConfirmFactor? {
             if (error !is ApiError.Defined || error.key != "CONFIRMATION_REQUIRED") return null
             return when ((error.data?.get("factor") as? JsonPrimitive)?.content) {

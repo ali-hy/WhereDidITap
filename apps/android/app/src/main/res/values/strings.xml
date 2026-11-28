@@ -233,4 +233,26 @@
     <string name="twostep_no_app">No authenticator app found. Enter the key in your app instead.</string>
     <string name="twostep_open_app">Open in authenticator app</string>
     <string name="menu_security">Sign-in &amp; security</string>
+    <!-- Identity S-5 (§8.2) -->
+    <string name="signin_forgot">Forgot password?</string>
+    <string name="reset_title">Reset your password</string>
+    <string name="reset_submit">Send reset link</string>
+    <string name="reset_sent_title">Check your email</string>
+    <string name="reset_sent">If %1$s has an account, we\'ve sent a link to reset the password. It expires in 30 minutes.</string>
+    <string name="reset_resend">Didn\'t get it? Check spam, or send it again.</string>
+    <string name="reset_resend_button">Send it again</string>
+    <plurals name="reset_resend_in">
+        <item quantity="one">Send again in %d second</item>
+        <item quantity="other">Send again in %d seconds</item>
+    </plurals>
+    <string name="password_title">Password</string>
+    <string name="password_new">New password</string>
+    <string name="password_last_changed">Last changed %1$s</string>
+    <string name="password_none">No password. You sign in with Google.</string>
+    <string name="password_change">Change password</string>
+    <string name="password_sign_out_others">Sign out of all other devices</string>
+    <string name="password_save">Save password</string>
+    <string name="password_changed">Password changed.</string>
+    <string name="password_changed_others">Password changed. You\'ve been signed out of other devices.</string>
+    <string name="password_reused">Choose a password you haven\'t used here just now.</string>
 </resources>
