@@ -136,12 +136,25 @@ export async function startWorkers(
         // 3.
         await boss.work(
           def.name,
-          { batchSize: 1, pollingIntervalSeconds: 2, includeMetadata: true, perJobResults: true },
+          {
+            batchSize: def.batchSize,
+            burstWhenBatchFull: true,
+            pollingIntervalSeconds: 2,
+            includeMetadata: true,
+            perJobResults: true,
+          },
           wrapHandler(def, handler, {
             logger: c.logger,
             metrics: c.metrics,
             reporter: c.reporter,
             clock: c.clock,
+            ...(def.batchSize > 1
+              ? {
+                  settle: async (job: { id: string; retryCount: number }): Promise<void> => {
+                    await boss.complete(def.name, { id: job.id, retryCount: job.retryCount });
+                  },
+                }
+              : {}),
           }),
         );
       }

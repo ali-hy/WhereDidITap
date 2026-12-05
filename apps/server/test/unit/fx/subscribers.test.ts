@@ -32,6 +32,7 @@ function subscriber(role: "general" | "capture", payload: z.ZodType<RatesAddedPa
     retryBackoff: true,
     expireInSeconds: 900,
     policy: "standard" as const,
+    batchSize: 1,
   };
 }
 

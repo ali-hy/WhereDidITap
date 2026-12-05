@@ -1,5 +1,6 @@
 // F-77 createPgBoss's per-mode logins, pools and instance registration (A-218, A-299, review B-2).
-// Extra cases TP-6.23x (test-architect additions, not LLD test-plan IDs). pg-boss is replaced by a
+// TP-6.18 (e): no queue cache interval (A-550). Extra cases TP-6.23x (test-architect additions, not
+// LLD test-plan IDs). pg-boss is replaced by a
 // recording constructor, so the options it would get are read directly.
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../../src/platform/config/loadConfig.js";
@@ -24,7 +25,11 @@ function workerConfig(roles: string, dbUser: string) {
   return loadConfig("worker", f.env, readFileFrom(f.files));
 }
 
-function optionsFor(roles: string, dbUser: string, mode: "capture" | "general" | "cli") {
+function optionsFor(
+  roles: string,
+  dbUser: string,
+  mode: "send-only" | "capture" | "general" | "cli",
+) {
   recorded.length = 0;
   createPgBoss(workerConfig(roles, dbUser), mode);
   expect(recorded).toHaveLength(1);
@@ -55,4 +60,19 @@ describe("TP-6.23x: createPgBoss options per mode (F-77, A-299, review B-2)", ()
       registerInstance: true,
     });
   });
+});
+
+describe("TP-6.18 (e): no queue cache interval in any mode (F-77, A-550)", () => {
+  it.each([
+    ["general", "capture,general", "budmon_app"],
+    ["capture", "capture,general", "budmon_app"],
+    ["capture", "capture", "budmon_capture"],
+    ["send-only", "capture,general", "budmon_app"],
+    ["cli", "capture,general", "budmon_app"],
+  ] as const)(
+    "TP-6.18 (e): %s (roles %s) → queueCacheIntervalSeconds unset",
+    (mode, roles, user) => {
+      expect(optionsFor(roles, user, mode)).not.toHaveProperty("queueCacheIntervalSeconds");
+    },
+  );
 });
