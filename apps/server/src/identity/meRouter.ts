@@ -1,6 +1,16 @@
 // F-36: the `me.*` procedures. S-1 has `me.get`; S-3 adds step-up and session management.
 import { toInstantWire } from "@budmon/shared";
+import { ForbiddenError } from "../platform/errors/platformErrors.js";
 import { authedProcedure } from "../platform/http/procedures.js";
+import { clearCookie } from "./cookies.js";
+import { deliverGoogleOutcome } from "./deliver.js";
+import {
+  completeGoogleAndroid,
+  completeGoogleWebFlow,
+  disconnectGoogle,
+  issueGoogleNonce,
+  startGoogleWebFlow,
+} from "./googleService.js";
 import { addPassword, changePassword } from "./passwordService.js";
 import { getMe } from "./profileService.js";
 import { reqInfoFrom } from "./requestInfo.js";
@@ -39,6 +49,63 @@ export const meRouter = {
       reqInfoFrom(context),
     );
     return { confirmedUntil: toInstantWire(result.confirmedUntil) };
+  }),
+  googleStart: authedProcedure.me.googleStart.handler(async ({ input, context }) => {
+    const { authorizationUrl, bindingCookie } = await startGoogleWebFlow(
+      context.container.identity.deps,
+      { intent: input.intent, invitationToken: null, returnTo: input.returnTo },
+      reqInfoFrom(context),
+      context.principal,
+    );
+    context.resHeaders.append("set-cookie", bindingCookie);
+    return { authorizationUrl };
+  }),
+  googleComplete: authedProcedure.me.googleComplete.handler(async ({ input, context }) => {
+    if (context.clientKind !== "web") throw new ForbiddenError();
+    const req = reqInfoFrom(context, input);
+    try {
+      const outcome = await completeGoogleWebFlow(
+        context.container.identity.deps,
+        {
+          handoff: input.handoff,
+          delivery: "cookie",
+          presentedDeviceToken: req.presentedDeviceToken,
+        },
+        req,
+        context.principal,
+      );
+      return deliverGoogleOutcome(context, outcome);
+    } finally {
+      context.resHeaders.append("set-cookie", clearCookie("binding", context.headers["host"]));
+    }
+  }),
+  googleNonce: authedProcedure.me.googleNonce.handler(async ({ input, context }) => {
+    const { nonce, expiresAt } = await issueGoogleNonce(
+      context.container.identity.deps,
+      { intent: input.intent },
+      reqInfoFrom(context),
+      context.principal,
+    );
+    return { nonce, expiresAt: toInstantWire(expiresAt) };
+  }),
+  googleAndroid: authedProcedure.me.googleAndroid.handler(async ({ input, context }) => {
+    const req = reqInfoFrom(context);
+    const outcome = await completeGoogleAndroid(
+      context.container.identity.deps,
+      {
+        idToken: input.idToken,
+        invitationToken: null,
+        delivery: "bearer",
+        presentedDeviceToken: req.presentedDeviceToken,
+      },
+      req,
+      context.principal,
+    );
+    return deliverGoogleOutcome(context, outcome);
+  }),
+  disconnectGoogle: authedProcedure.me.disconnectGoogle.handler(async ({ context }) => {
+    await disconnectGoogle(context.container.identity.deps, context.principal);
+    return { ok: true as const };
   }),
   twoStepSetup: authedProcedure.me.twoStepSetup.handler(async ({ context }) => {
     const r = await twoStepSetup(context.container.identity.deps, context.principal);

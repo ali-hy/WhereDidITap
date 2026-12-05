@@ -35,6 +35,8 @@ export const SignInResult = z.discriminatedUnion("status", [
     status: z.literal("signed_in"),
     tokens: SessionTokens.nullable(),
     recoveryCodesLeft: z.number().int().nullable(),
+    /** Present only when this sign-in committed an automatic Google link (D-7). */
+    googleLinked: z.literal(true).optional(),
   }),
   z.object({
     status: z.literal("two_step_required"),

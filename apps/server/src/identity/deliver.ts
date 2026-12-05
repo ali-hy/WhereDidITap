@@ -3,6 +3,7 @@ import { Temporal, toInstantWire } from "@budmon/shared";
 import type { RequestContext } from "../platform/http/context.js";
 import { ACCESS_TTL, KNOWN_DEVICE_TTL, TWO_STEP_CHALLENGE_TTL } from "./constants.js";
 import { clearCookie, setCookie, type CookieName } from "./cookies.js";
+import type { GoogleOutcome } from "./googleService.js";
 import type { IssuedSession } from "./sessionService.js";
 
 export interface SessionTokensWire {
@@ -61,5 +62,40 @@ export function deliverChallenge(
 export function clearSessionCookies(ctx: RequestContext): void {
   for (const name of ["access", "refresh", "challenge"] as const) {
     ctx.resHeaders.append("set-cookie", clearCookie(name, ctx.headers["host"]));
+  }
+}
+
+/** F-83 and F-85's outcome as the contract's GoogleResult (tokens or cookies as the delivery says). */
+export function deliverGoogleOutcome(ctx: RequestContext, outcome: GoogleOutcome) {
+  switch (outcome.status) {
+    case "signed_in":
+      return {
+        status: "signed_in" as const,
+        tokens: deliverSession(ctx, outcome.session),
+        recoveryCodesLeft: outcome.recoveryCodesLeft,
+        ...(outcome.googleLinked === true ? { googleLinked: true as const } : {}),
+        returnTo: outcome.returnTo,
+      };
+    case "two_step_required":
+      return {
+        status: "two_step_required" as const,
+        challengeToken: deliverChallenge(
+          ctx,
+          outcome.challengeToken,
+          outcome.expiresAt,
+          outcome.delivery,
+        ),
+        expiresAt: toInstantWire(outcome.expiresAt),
+        returnTo: outcome.returnTo,
+      };
+    case "confirmed":
+      return {
+        status: "confirmed" as const,
+        confirmedUntil: toInstantWire(outcome.confirmedUntil),
+        returnTo: outcome.returnTo,
+      };
+    case "sign_up":
+    case "linked":
+      return outcome;
   }
 }

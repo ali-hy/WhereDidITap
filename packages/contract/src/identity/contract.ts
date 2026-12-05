@@ -9,9 +9,11 @@ import {
   CodeInput,
   DeviceFields,
   EmailInput,
+  GoogleResult,
   MeSchema,
   PasswordInput,
   RecoveryCodeInput,
+  ReturnTo,
   SessionTokens,
   SignInResult,
   TokenDelivery,
@@ -65,6 +67,27 @@ export const TwoStepSetupSchema = z.object({
 
 export const RecoveryCodesSchema = z.object({ recoveryCodes: z.array(z.string()).length(10) });
 
+const googleSignInErrors = pick(
+  "GOOGLE_UNAVAILABLE",
+  "GOOGLE_SIGNIN_FAILED",
+  "GOOGLE_EMAIL_UNVERIFIED",
+  "GOOGLE_ACCOUNT_UNKNOWN",
+  "GOOGLE_ACCOUNT_IN_USE",
+  "GOOGLE_OTHER_ACCOUNT_LINKED",
+  "GOOGLE_ACCOUNT_NOT_ALLOWED",
+  "ACCOUNT_CLOSED",
+);
+
+/** Errors of me.googleComplete and me.googleAndroid (link and confirm). */
+const googleMeErrors = pick(
+  "GOOGLE_UNAVAILABLE",
+  "GOOGLE_SIGNIN_FAILED",
+  "GOOGLE_ACCOUNT_IN_USE",
+  "GOOGLE_OTHER_ACCOUNT_LINKED",
+  "GOOGLE_ACCOUNT_NOT_ALLOWED",
+  "GOOGLE_ACCOUNT_MISMATCH",
+);
+
 export const identityContract = {
   auth: {
     methods: base
@@ -112,6 +135,42 @@ export const identityContract = {
       .input(z.object({ tokenDelivery: TokenDelivery, refreshToken: TokenInput.optional() }))
       .output(z.object({ tokens: SessionTokens.nullable(), accessExpiresAt: InstantWire })),
     signOut: base.route({ method: "POST", path: "/auth/sign-out" }).input(z.object({})).output(ok),
+    googleStart: base
+      .route({ method: "POST", path: "/auth/google/start" })
+      .errors({
+        ...invitationErrors,
+        ...pick("GOOGLE_UNAVAILABLE", "GOOGLE_SIGNIN_FAILED"),
+      })
+      .input(
+        z.object({
+          intent: z.enum(["sign_in", "sign_up"]),
+          invitationToken: TokenInput.optional(),
+          returnTo: ReturnTo,
+        }),
+      )
+      .output(z.object({ authorizationUrl: z.url() })),
+    googleComplete: base
+      .route({ method: "POST", path: "/auth/google/complete" })
+      .errors({ ...googleSignInErrors, ...invitationErrors })
+      .input(z.object({ handoff: TokenInput, tokenDelivery: z.literal("cookie") }))
+      .output(GoogleResult),
+    googleNonce: base
+      .route({ method: "POST", path: "/auth/google/nonce" })
+      .errors(pick("GOOGLE_UNAVAILABLE"))
+      .input(z.object({ intent: z.enum(["sign_in", "sign_up"]) }))
+      .output(z.object({ nonce: z.string(), expiresAt: InstantWire })),
+    googleAndroid: base
+      .route({ method: "POST", path: "/auth/google/android" })
+      .errors({ ...googleSignInErrors, ...invitationErrors })
+      .input(
+        z.object({
+          idToken: z.string().max(4096),
+          invitationToken: TokenInput.optional(),
+          tokenDelivery: z.literal("body"),
+          ...DeviceFields,
+        }),
+      )
+      .output(GoogleResult),
     requestPasswordReset: base
       .route({ method: "POST", path: "/auth/password-reset/request" })
       .input(z.object({ email: EmailInput }))
@@ -149,6 +208,38 @@ export const identityContract = {
         }),
       )
       .output(z.object({ confirmedUntil: InstantWire })),
+    googleStart: base
+      .route({ method: "POST", path: "/me/google/start" })
+      .errors(
+        pick(
+          "GOOGLE_UNAVAILABLE",
+          "GOOGLE_SIGNIN_FAILED",
+          "GOOGLE_ACCOUNT_MISMATCH",
+          "CONFIRMATION_REQUIRED",
+        ),
+      )
+      .input(z.object({ intent: z.enum(["link", "confirm"]), returnTo: ReturnTo }))
+      .output(z.object({ authorizationUrl: z.url() })),
+    googleComplete: base
+      .route({ method: "POST", path: "/me/google/complete" })
+      .errors(googleMeErrors)
+      .input(z.object({ handoff: TokenInput, tokenDelivery: z.literal("cookie") }))
+      .output(GoogleResult),
+    googleNonce: base
+      .route({ method: "POST", path: "/me/google/nonce" })
+      .errors(pick("GOOGLE_UNAVAILABLE", "GOOGLE_ACCOUNT_MISMATCH", "CONFIRMATION_REQUIRED"))
+      .input(z.object({ intent: z.enum(["link", "confirm"]) }))
+      .output(z.object({ nonce: z.string(), expiresAt: InstantWire })),
+    googleAndroid: base
+      .route({ method: "POST", path: "/me/google/android" })
+      .errors(googleMeErrors)
+      .input(z.object({ idToken: z.string().max(4096) }))
+      .output(GoogleResult),
+    disconnectGoogle: base
+      .route({ method: "POST", path: "/me/google/disconnect" })
+      .errors(pick("CONFIRMATION_REQUIRED", "PASSWORD_REQUIRED"))
+      .input(z.object({}))
+      .output(ok),
     twoStepSetup: base
       .route({ method: "POST", path: "/me/two-step/setup" })
       .errors(pick("CONFIRMATION_REQUIRED", "TWO_STEP_ALREADY_ENABLED"))

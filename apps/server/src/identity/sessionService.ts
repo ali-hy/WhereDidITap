@@ -47,7 +47,13 @@ export interface IssuedSession {
 }
 
 export type SignInOutcome =
-  | { status: "signed_in"; session: IssuedSession; recoveryCodesLeft: number | null }
+  | {
+      status: "signed_in";
+      session: IssuedSession;
+      recoveryCodesLeft: number | null;
+      /** True only when this sign-in committed a pending Google link. */
+      googleLinked?: true;
+    }
   | {
       status: "two_step_required";
       challengeToken: string;

@@ -75,4 +75,9 @@ export const PUBLIC_PROCEDURES: ReadonlySet<string> = new Set([
   "auth.requestPasswordReset",
   "auth.previewReset",
   "auth.resetPassword",
+  // Identity S-6.
+  "auth.googleStart",
+  "auth.googleComplete",
+  "auth.googleNonce",
+  "auth.googleAndroid",
 ]);

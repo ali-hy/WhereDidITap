@@ -87,7 +87,7 @@ export function authMethods(
   return { password: true, google: "available" };
 }
 
-const isGoogleLinkViolation = (e: unknown): boolean =>
+export const isGoogleLinkViolation = (e: unknown): boolean =>
   typeof e === "object" &&
   e !== null &&
   (e as { code?: unknown }).code === "23505" &&
@@ -101,7 +101,7 @@ export async function isClosed(tx: DbHandle, user: UserRow): Promise<boolean> {
   return bansRepo.isBanned(tx, user.email);
 }
 
-interface CompleteInput {
+export interface CompleteInput {
   user: Pick<UserRow, "id">;
   method: "password" | "google";
   pendingLink: PendingGoogleLink | null;
@@ -161,51 +161,62 @@ export async function completeSignIn(
     clientKind: req.clientKind,
   });
   deps.metrics.signIns.add(1, { method: input.method, error_key: "none" });
-  return { status: "signed_in", session, recoveryCodesLeft: null };
+  return {
+    status: "signed_in",
+    session,
+    recoveryCodesLeft: null,
+    ...(input.pendingLink === null ? {} : { googleLinked: true as const }),
+  };
+}
+
+/** F-51 in the caller's transaction: either a two-step challenge or a signed-in session. */
+export async function finishFirstFactorTx(
+  deps: IdentityDeps,
+  tx: DbHandle,
+  input: CompleteInput,
+  req: ReqInfo,
+): Promise<SignInOutcome> {
+  const twoStep = await twoStepRepo.get(tx, input.user.id);
+  if (twoStep?.state !== "enabled") return completeSignIn(deps, tx, input, req);
+
+  const now = deps.clock.now();
+  const token = generateToken("challenge");
+  const expiresAt = now.add(TWO_STEP_CHALLENGE_TTL);
+  await challengesRepo.insert(tx, {
+    id: deps.ids.next(),
+    kind: "two_step",
+    tokenHash: hashToken(token),
+    userId: input.user.id,
+    data: {
+      kind: "two_step",
+      delivery: input.delivery,
+      method: input.method,
+      pendingLink: input.pendingLink,
+      clientKind: req.clientKind,
+      deviceLabel: deviceLabelFor(req.clientKind, req.userAgent, req.deviceModel),
+    },
+    expiresAt: new Date(expiresAt.epochMilliseconds),
+  });
+  if (input.rehash !== undefined) {
+    await credentialsRepo.upsertPassword(tx, input.user.id, input.rehash);
+  }
+  return {
+    status: "two_step_required",
+    challengeToken: token,
+    expiresAt,
+    delivery: input.delivery,
+  };
 }
 
 /** F-51: after the first factor, either a two-step challenge or a signed-in session. */
-export async function finishFirstFactor(
+export function finishFirstFactor(
   deps: IdentityDeps,
   input: CompleteInput,
   req: ReqInfo,
 ): Promise<SignInOutcome> {
-  return withTransaction(
-    deps.database,
-    async (tx): Promise<SignInOutcome> => {
-      const twoStep = await twoStepRepo.get(tx, input.user.id);
-      if (twoStep?.state !== "enabled") return completeSignIn(deps, tx, input, req);
-
-      const now = deps.clock.now();
-      const token = generateToken("challenge");
-      const expiresAt = now.add(TWO_STEP_CHALLENGE_TTL);
-      await challengesRepo.insert(tx, {
-        id: deps.ids.next(),
-        kind: "two_step",
-        tokenHash: hashToken(token),
-        userId: input.user.id,
-        data: {
-          kind: "two_step",
-          delivery: input.delivery,
-          method: input.method,
-          pendingLink: input.pendingLink,
-          clientKind: req.clientKind,
-          deviceLabel: deviceLabelFor(req.clientKind, req.userAgent, req.deviceModel),
-        },
-        expiresAt: new Date(expiresAt.epochMilliseconds),
-      });
-      if (input.rehash !== undefined) {
-        await credentialsRepo.upsertPassword(tx, input.user.id, input.rehash);
-      }
-      return {
-        status: "two_step_required",
-        challengeToken: token,
-        expiresAt,
-        delivery: input.delivery,
-      };
-    },
-    { tracker: req.tracker },
-  );
+  return withTransaction(deps.database, (tx) => finishFirstFactorTx(deps, tx, input, req), {
+    tracker: req.tracker,
+  });
 }
 
 /** F-50: the password sign-in, with LD-1's limits and equal cost for unknown users. */

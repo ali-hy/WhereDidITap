@@ -1,4 +1,4 @@
-// F-40 previewInvitation and F-41 acceptInvitation (the password method; Google arrives in S-6).
+// F-40 previewInvitation and F-41 acceptInvitation (password and Google methods).
 import { Temporal, toInstantWire } from "@budmon/shared";
 import { withTransaction } from "../platform/db/transaction.js";
 import type { DbHandle } from "../platform/db/types.js";
@@ -7,9 +7,13 @@ import { ValidationFailedError } from "../platform/errors/platformErrors.js";
 import { DEFAULT_INVITE_ALLOWANCE, RECENT_ACCEPT_WINDOW } from "./constants.js";
 import * as bansRepo from "./bansRepo.js";
 import * as challengesRepo from "./challengesRepo.js";
+import type { GoogleClaims } from "./challengesRepo.js";
 import * as credentialsRepo from "./credentialsRepo.js";
 import { deviceLabelFor } from "./deviceLabel.js";
+import { normaliseEmail } from "./emailAddress.js";
 import {
+  GoogleAccountInUseError,
+  GoogleAccountNotAllowedError,
   SignupTicketInvalidError,
   InvitationExpiredError,
   type InvitationContext,
@@ -28,6 +32,7 @@ import { checkPassword } from "./passwordPolicy.js";
 import { validateProfile, type ProfileFields } from "./profileService.js";
 import { recordSecurityEvent } from "./securityEventsService.js";
 import { createSession, type IssuedSession, type ReqInfo } from "./sessionService.js";
+import { isGoogleLinkViolation } from "./signInService.js";
 import * as settingsRepo from "./settingsRepo.js";
 import { hashToken, parseToken } from "./tokens.js";
 import * as usersRepo from "./usersRepo.js";
@@ -66,6 +71,15 @@ async function invitationContext(
 async function lockAndCheck(deps: IdentityDeps, tx: DbHandle, token: string): Promise<Checked> {
   const invitation = await invitationsRepo.findByTokenHash(tx, hashToken(token), { lock: true });
   if (invitation === null) return { ok: false, error: new InvitationInvalidError() };
+  return checkLocked(deps, tx, invitation);
+}
+
+/** The status, expiry and ban checks on an invitation row the caller has locked. */
+async function checkLocked(
+  deps: IdentityDeps,
+  tx: DbHandle,
+  invitation: InvitationRow,
+): Promise<Checked> {
   const now = toDate(deps.clock.now());
   if (await invitationsRepo.expireIfDue(tx, invitation.id, now)) {
     await deps.events.publish(tx, "identity.invitation-ended", {
@@ -111,6 +125,50 @@ async function lockAndCheck(deps: IdentityDeps, tx: DbHandle, token: string): Pr
     return { ok: false, error: new InvitationInvalidError() };
   }
   return { ok: true, invitation };
+}
+
+/**
+ * F-81 and F-85: F-40's checks 2 to 6 on an invitation token, in their own transaction (an expiry
+ * flip commits before the error is thrown). No rate limit: the caller has its own.
+ */
+export async function requireOpenInvitation(
+  deps: IdentityDeps,
+  req: ReqInfo,
+  rawToken: string | null,
+): Promise<InvitationRow> {
+  const token = parseToken("invitation", rawToken);
+  if (token === null) throw new InvitationInvalidError();
+  const checked = await withTransaction(deps.database, (tx) => lockAndCheck(deps, tx, token), {
+    tracker: req.tracker,
+  });
+  if (!checked.ok) throw checked.error;
+  return checked.invitation;
+}
+
+/** As requireOpenInvitation, in the caller's transaction (an expiry flip rolls back with a throw). */
+export async function requireOpenInvitationTx(
+  deps: IdentityDeps,
+  tx: DbHandle,
+  rawToken: string | null,
+): Promise<InvitationRow> {
+  const token = parseToken("invitation", rawToken);
+  if (token === null) throw new InvitationInvalidError();
+  const checked = await lockAndCheck(deps, tx, token);
+  if (!checked.ok) throw checked.error;
+  return checked.invitation;
+}
+
+/** F-86 (sign_up): the invitation must still be open; throws F-40's errors inside the caller's transaction. */
+export async function requireInvitationStillOpen(
+  deps: IdentityDeps,
+  tx: DbHandle,
+  invitationId: string,
+): Promise<InvitationRow> {
+  const invitation = await invitationsRepo.findById(tx, invitationId, { lock: true });
+  if (invitation === null) throw new InvitationInvalidError();
+  const checked = await checkLocked(deps, tx, invitation);
+  if (!checked.ok) throw checked.error;
+  return checked.invitation;
 }
 
 export async function previewInvitation(
@@ -206,23 +264,26 @@ async function accept(
   const { value, issues } = await validateProfile(deps, deps.database.handle, profile);
   if (issues.length > 0) throw new ValidationFailedError(issues);
 
-  if (input.method.kind !== "password") {
-    // The ticket lookup; no google_signup challenge exists before S-6, so this always fails.
-    const hash = hashToken(input.method.ticket);
-    await withTransaction(deps.database, (tx) =>
-      challengesRepo.findByTokenHashForUpdate(tx, "google_signup", hash),
-    );
-    throw new SignupTicketInvalidError();
+  let credential: Credential;
+  if (input.method.kind === "google") {
+    credential = { kind: "google", ticket: input.method.ticket };
+  } else {
+    // The password is checked and hashed before the main transaction, which holds locks.
+    const pending = await invitationsRepo.findByTokenHash(deps.database.handle, hashToken(token));
+    if (pending === null) throw new InvitationInvalidError();
+    const problem = checkPassword(input.method.password, pending.email, deps.commonPasswords());
+    if (problem !== null) throw new PasswordTooWeakError(problem);
+    credential = { kind: "password", hash: await deps.hasher.hash(input.method.password) };
   }
 
-  // The password is checked and hashed before the main transaction, which holds locks.
-  const pending = await invitationsRepo.findByTokenHash(deps.database.handle, hashToken(token));
-  if (pending === null) throw new InvitationInvalidError();
-  const problem = checkPassword(input.method.password, pending.email, deps.commonPasswords());
-  if (problem !== null) throw new PasswordTooWeakError(problem);
-  const hash = await deps.hasher.hash(input.method.password);
-
-  const result = await createUser(deps, input, req, token, value as ProfileFieldsRequired, hash);
+  const result = await createUser(
+    deps,
+    input,
+    req,
+    token,
+    value as ProfileFieldsRequired,
+    credential,
+  );
   if (result.kind === "failed") throw result.error;
   if (result.kind === "cap") {
     await notifyCapReached(deps, result.invitation);
@@ -230,6 +291,8 @@ async function accept(
   }
   return result.session;
 }
+
+type Credential = { kind: "password"; hash: string } | { kind: "google"; ticket: string };
 
 type CreateResult =
   | { kind: "created"; session: IssuedSession }
@@ -242,7 +305,7 @@ async function createUser(
   req: ReqInfo,
   token: string,
   profile: ProfileFieldsRequired,
-  passwordHash: string,
+  credential: Credential,
 ): Promise<CreateResult> {
   let context: InvitationContext = { inviterName: null, origin: "direct" };
   try {
@@ -263,6 +326,18 @@ async function createUser(
         }
 
         const now = toDate(deps.clock.now());
+        let google: { ticketId: string; claims: GoogleClaims } | null = null;
+        if (credential.kind === "google") {
+          const found = await findGoogleTicket(tx, credential.ticket, invitation.id, now);
+          if (found === null) return { kind: "failed", error: new SignupTicketInvalidError() };
+          if (await bansRepo.isBanned(tx, normaliseEmail(found.claims.email))) {
+            return { kind: "failed", error: new GoogleAccountNotAllowedError() };
+          }
+          if ((await credentialsRepo.findGoogleBySub(tx, found.claims.sub)) !== null) {
+            return { kind: "failed", error: new GoogleAccountInUseError() };
+          }
+          google = found;
+        }
         const userId = deps.ids.next();
         const bootstrap = invitation.origin === "bootstrap";
         await usersRepo.insert(tx, {
@@ -282,7 +357,18 @@ async function createUser(
           invitedByUserId: invitation.inviterUserId,
         });
         if (bootstrap) await usersRepo.setOwner(tx, userId);
-        await credentialsRepo.upsertPassword(tx, userId, passwordHash);
+        if (credential.kind === "password") {
+          await credentialsRepo.upsertPassword(tx, userId, credential.hash);
+        } else if (google !== null) {
+          await credentialsRepo.insertGoogle(tx, {
+            id: deps.ids.next(),
+            userId,
+            googleSub: google.claims.sub,
+            emailAtLink: normaliseEmail(google.claims.email),
+            linkedAt: now,
+          });
+          await challengesRepo.consume(tx, google.ticketId, now);
+        }
         await invitationsRepo.markAccepted(tx, invitation.id, userId, now);
 
         const session = await createSession(deps, tx, {
@@ -310,8 +396,31 @@ async function createUser(
   } catch (e) {
     if (isSingleOwnerViolation(e))
       return { kind: "failed", error: new InvitationRevokedError(context) };
+    if (isGoogleLinkViolation(e)) return { kind: "failed", error: new GoogleAccountInUseError() };
     throw e;
   }
+}
+
+/** The unconsumed, unexpired sign-up ticket issued for this invitation, locked; else null. */
+async function findGoogleTicket(
+  tx: DbHandle,
+  rawTicket: string,
+  invitationId: string,
+  now: Date,
+): Promise<{ ticketId: string; claims: GoogleClaims } | null> {
+  const ticket = parseToken("ticket", rawTicket);
+  if (ticket === null) return null;
+  const row = await challengesRepo.findByTokenHashForUpdate(tx, "google_signup", hashToken(ticket));
+  if (
+    row === null ||
+    row.data.kind !== "google_signup" ||
+    row.consumedAt !== null ||
+    row.expiresAt.getTime() <= now.getTime() ||
+    row.invitationId !== invitationId
+  ) {
+    return null;
+  }
+  return { ticketId: row.id, claims: row.data.claims };
 }
 
 /** One email per recipient, in its own transaction, so the notice outlives the refused sign-up. */
