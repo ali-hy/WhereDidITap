@@ -52,6 +52,24 @@ describe("TP-0.5x: checkPassword boundaries and order", () => {
   });
 });
 
+describe("TP-5.27: an all-whitespace password is common (F-38, A-119 Q-6)", () => {
+  it.each([
+    ["12 spaces", " ".repeat(12), "common"],
+    ["12 × U+00A0", " ".repeat(12), "common"],
+    ['"a" + 11 spaces', `a${" ".repeat(11)}`, null],
+  ])("TP-5.27: %s → %s", (_name, password, expected) => {
+    expect(checkPassword(password, "mona@x.com", COMMON)).toBe(expected);
+  });
+
+  it("TP-5.27x: 11 spaces → too_short (the length rules come first)", () => {
+    expect(checkPassword(" ".repeat(11), "mona@x.com", COMMON)).toBe("too_short");
+  });
+
+  it("TP-5.27x: a mix of tabs, newlines and spaces (12 code points) → common", () => {
+    expect(checkPassword("\t\n \t\n \t\n \t\n ", "mona@x.com", COMMON)).toBe("common");
+  });
+});
+
 describe("TP-0.35 (U): the common-password list from the source tree", () => {
   const defaultPath = path.join(serverRoot(), "src", "identity", "assets", "common-100k.txt.gz");
 

@@ -10,6 +10,9 @@
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity
 
+import android.content.Context
+import androidx.annotation.StringRes
+import androidx.test.core.app.ApplicationProvider
 import com.budmon.app.R
 import com.budmon.app.core.network.ApiError
 import io.mockk.coEvery
@@ -62,6 +65,10 @@ class ConfirmationCoordinatorTest {
         onValueChange(value)
         submit()
     }
+
+    /** A form error's English text (A-119's strings are checked by text, as the user reads them). */
+    private fun text(@StringRes id: Int?): String? =
+        id?.let { ApplicationProvider.getApplicationContext<Context>().getString(it) }
 
     private fun confirmationRequired(factor: String) =
         ApiException(ApiError.Defined("CONFIRMATION_REQUIRED", 403, buildJsonObject { put("factor", factor) }))
@@ -165,6 +172,47 @@ class ConfirmationCoordinatorTest {
     }
 
     @Test
+    fun `TP-5_26 a wrong recovery code - form error twostep_recovery_wrong, the sheet stays open, run not rerun`() =
+        runTest {
+            val coordinator = coordinator()
+            coEvery { repository.confirm(null, null, "7KQ2M3XD4TRA") } throws
+                ApiException(ApiError.Defined("TWO_STEP_CODE_INVALID", 400, null))
+            val run = Run("two_step", "done")
+
+            val outcome = async { runCatching { coordinator.withConfirmation(run.block(::confirmationRequired)) } }
+            coordinator.request.first { it != null }
+            coordinator.toggleRecovery()
+            coordinator.enter("7KQ2M3XD4TRA")
+
+            coordinator.form.first { it.error != null }
+            runCurrent()
+            assertEquals(RECOVERY_WRONG, text(coordinator.form.value.error))
+            assertEquals(ConfirmFactor.TwoStep, coordinator.request.value)
+            assertFalse("still waiting", outcome.isCompleted)
+            assertEquals(1, run.calls.get())
+            coordinator.cancel()
+            assertNull(outcome.await().getOrThrow())
+        }
+
+    @Test
+    fun `TP-5_26 a wrong code in code mode - form error still twostep_code_wrong`() = runTest {
+        val coordinator = coordinator()
+        coEvery { repository.confirm(null, "111111", null) } throws
+            ApiException(ApiError.Defined("TWO_STEP_CODE_INVALID", 400, null))
+        val run = Run("two_step", "done")
+
+        val outcome = async { runCatching { coordinator.withConfirmation(run.block(::confirmationRequired)) } }
+        coordinator.request.first { it != null }
+        coordinator.enter("111111")
+
+        coordinator.form.first { it.error != null }
+        runCurrent()
+        assertEquals(CODE_WRONG, text(coordinator.form.value.error))
+        coordinator.cancel()
+        assertNull(outcome.await().getOrThrow())
+    }
+
+    @Test
     fun `TP-4_35x a second CONFIRMATION_REQUIRED after confirming - it propagates, run called twice`() = runTest {
         val coordinator = coordinator()
         val run = Run("two_step", "done", always = true)
@@ -204,7 +252,7 @@ class ConfirmationCoordinatorTest {
         }
 
     @Test
-    fun `TP-4_35 onValueChange and submit() with a wrong password - form error error_invalid_credentials, the sheet stays open, run not rerun (A-100)`() = runTest {
+    fun `TP-4_35 onValueChange and submit() with a wrong password - form error confirm_password_wrong (A-119 D-4), the sheet stays open, run not rerun (A-100)`() = runTest {
         val coordinator = coordinator()
         coEvery { repository.confirm("wrong", null, null) } throws
             ApiException(ApiError.Defined("INVALID_CREDENTIALS", 401, null))
@@ -216,7 +264,7 @@ class ConfirmationCoordinatorTest {
 
         coordinator.form.first { it.error != null }
         runCurrent()
-        assertEquals("A-100: the field's error", R.string.error_invalid_credentials, coordinator.form.value.error)
+        assertEquals("A-100, A-119 D-4: the field's error", PASSWORD_WRONG, text(coordinator.form.value.error))
         assertNull(coordinator.form.value.formError)
         assertEquals(ConfirmFactor.Password, coordinator.request.value)
         assertFalse("still waiting", outcome.isCompleted)
@@ -446,7 +494,7 @@ class ConfirmationCoordinatorTest {
         }
 
     @Test
-    fun `TP-4_45x cancel() while busy ignored, then confirm answered INVALID_CREDENTIALS - cancel() works again, null, run not rerun`() =
+    fun `TP-4_45x cancel() while busy ignored, then confirm answered INVALID_CREDENTIALS - confirm_password_wrong, cancel() works again, null, run not rerun`() =
         runTest {
             val held = holdConfirm { throw ApiException(ApiError.Defined("INVALID_CREDENTIALS", 401, null)) }
             val coordinator = coordinator()
@@ -462,7 +510,7 @@ class ConfirmationCoordinatorTest {
 
             held.gate.complete(Unit)
             coordinator.form.first { !it.busy && it.error != null }
-            assertEquals(R.string.error_invalid_credentials, coordinator.form.value.error)
+            assertEquals(PASSWORD_WRONG, text(coordinator.form.value.error))
             coordinator.cancel()
 
             assertNull(outcome.await().getOrThrow())

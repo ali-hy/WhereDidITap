@@ -12,9 +12,11 @@
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
 import com.budmon.app.R
 import com.budmon.app.core.error.ErrorMessages
 import com.budmon.app.core.error.Operation
@@ -167,6 +169,21 @@ class TwoStepViewModelTest {
         assertEquals(false, vm.form.busy)
         assertEquals(emptyList<String>(), log)
         assertEquals(emptyList<TwoStepEndReason>(), ended)
+    }
+
+    @Test
+    fun `TP-5_26 a wrong recovery code - error twostep_recovery_wrong (A-119 Q-4), value cleared, not signed in`() = runTest {
+        coEvery { repository.verifyTwoStep(challenge, null, "7KQ2M3XD4TRA") } throws
+            failure("TWO_STEP_CODE_INVALID", 400, buildJsonObject { put("attemptsLeft", 4) })
+        val vm = viewModel()
+
+        vm.toggleRecovery()
+        send(vm, "7KQ2M3XD4TRA")
+
+        val error = vm.form.error
+        assertEquals(RECOVERY_WRONG, error?.let { ApplicationProvider.getApplicationContext<Context>().getString(it) })
+        assertEquals("", vm.form.value)
+        assertEquals(emptyList<String>(), log)
     }
 
     @Test

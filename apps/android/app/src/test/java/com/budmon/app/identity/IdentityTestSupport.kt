@@ -6,6 +6,7 @@
 // - eventually(): polls a condition (the repository runs on Dispatchers.IO, outside virtual time).
 // - Wire JSON for S-3's auth answers (§5.2: SessionTokens, SignInResult, auth.refresh's output).
 // - PathDispatcher: a MockWebServer dispatcher answering by path and recording each request.
+// - A-119's wrong-factor texts (TP-5.26), compared as the user reads them.
 package com.budmon.app.identity
 
 import android.content.Context
@@ -183,3 +184,9 @@ class PathDispatcher : Dispatcher() {
 
     fun of(path: String): List<SeenRequest> = seen.filter { it.path == path }
 }
+
+// ---- TP-5.26 (A-119 Q-4, D-4): wrong-factor texts ----
+
+const val CODE_WRONG = "That code didn't work. Check your app and try again."
+const val RECOVERY_WRONG = "That recovery code didn't work. Check it, or try another one."
+const val PASSWORD_WRONG = "That password is incorrect. Try again."

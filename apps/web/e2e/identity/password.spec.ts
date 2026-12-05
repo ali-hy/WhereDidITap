@@ -19,6 +19,7 @@ import {
   looseText,
   signInByApi,
   signUpThroughUi,
+  submitSignIn,
   createInvitation,
   enableTwoStep,
   test,
@@ -628,26 +629,314 @@ test.describe("TP-5.15: Change password's step-up, cancel and toast", () => {
   });
 });
 
+const saveButton = (page: Page) =>
+  page.locator("main").getByRole("button", { name: catalogText("Save password") });
+
+/** A two-step user signed up and set up in `page` (codes acknowledged). */
+async function twoStepUser(page: Page, request: APIRequestContext, name: string) {
+  const email = uniqueEmail();
+  const { token } = await createInvitation(request, { email });
+  await signUpThroughUi(page, token, name);
+  const { auth, codes } = await enableTwoStep(page, { acknowledge: true });
+  return { email, auth, codes };
+}
+
+/** Requests a link for `email` over the API and returns its token. */
+async function requestResetToken(request: APIRequestContext, email: string): Promise<string> {
+  const requested = await request.post("/api/v1/auth/password-reset/request", {
+    headers: WEB_CLIENT,
+    data: { email },
+  });
+  expect(requested.status()).toBe(200);
+  return resetTokenFor(request, email);
+}
+
+/** Requests a link for `email` over the API and opens it signed out. */
+async function openResetLink(page: Page, request: APIRequestContext, email: string) {
+  const token = await requestResetToken(request, email);
+  await page.context().clearCookies();
+  await page.goto(`/reset-password#t=${token}`);
+  await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
+}
+
+/** Marks the current document, so a full page load (which drops the marker) shows. */
+async function markDocument(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (window as unknown as { __marker?: number }).__marker = 1;
+  });
+}
+
+const marker = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __marker?: number }).__marker ?? null);
+
+/** The `<h1>` reads `text` (a catalog text), has focus and was announced in #live-polite. */
+async function expectFocusedHeading(page: Page, text: string): Promise<void> {
+  const h1 = page.locator("main h1");
+  await expect(h1).toHaveText(catalogText(text));
+  await expect(h1).toBeFocused();
+  await expect(page.locator("#live-polite")).toHaveText(catalogText(text));
+}
+
+// TP-5.22 (A-119 Q-1, D-3): the links between sign-in, forgot and reset are client-side.
+test.describe("TP-5.22: sign-in and reset links navigate without a page load and focus the new h1", () => {
+  const forgotLink = (page: Page) =>
+    page.locator("main").getByRole("link", { name: catalogText("Forgot password?") });
+
+  async function openSignIn(page: Page): Promise<void> {
+    await page.goto("/sign-in");
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
+  }
+
+  test("TP-5.22 (a): Email '  ada@example.com ', then Enter on Forgot password? → /forgot-password?email=ada%40example.com, the field 'ada@example.com', focus on the h1 'Reset your password', announced; no document load", async ({
+    page,
+  }) => {
+    await openSignIn(page);
+    await page.getByLabel(catalogText("Email")).fill("  ada@example.com ");
+    await markDocument(page);
+
+    await forgotLink(page).press("Enter");
+
+    await expect(page).toHaveURL(
+      (u) => u.pathname === "/forgot-password" && u.search === "?email=ada%40example.com",
+    );
+    await expectFocusedHeading(page, "Reset your password");
+    await expect(page.getByLabel(catalogText("Email"))).toHaveValue("ada@example.com");
+    expect(await marker(page)).toBe(1);
+  });
+
+  test("TP-5.22 (b): Email empty, then Enter on Forgot password? → /forgot-password with no email parameter, the field empty, focus on the h1, announced; no document load", async ({
+    page,
+  }) => {
+    await openSignIn(page);
+    await expect(page.getByLabel(catalogText("Email"))).toHaveValue("");
+    await markDocument(page);
+
+    await forgotLink(page).press("Enter");
+
+    await expect(page).toHaveURL(
+      (u) => u.pathname === "/forgot-password" && !u.searchParams.has("email"),
+    );
+    await expectFocusedHeading(page, "Reset your password");
+    await expect(page.getByLabel(catalogText("Email"))).toHaveValue("");
+    expect(await marker(page)).toBe(1);
+  });
+
+  test("TP-5.22 (c): a used link's page, then Enter on Request new link → /forgot-password, focus on the h1 'Reset your password', announced; no document load", async ({
+    page,
+    request,
+  }) => {
+    const user = await createUser(request);
+    const token = await requestResetToken(request, user.email);
+    const used = await request.post("/api/v1/auth/password-reset/confirm", {
+      headers: WEB_CLIENT,
+      data: { token, newPassword: NEW_PASSWORD, tokenDelivery: "body" },
+    });
+    expect(used.status(), await used.text()).toBe(200);
+    await page.goto(`/reset-password#t=${token}`);
+    const main = page.locator("main");
+    await expect(
+      main.getByText(looseText("This link has expired. Request a new one.")),
+    ).toBeVisible();
+    await markDocument(page);
+
+    await main.getByRole("link", { name: catalogText("Request new link") }).press("Enter");
+
+    await expect(page).toHaveURL((u) => u.pathname === "/forgot-password");
+    await expectFocusedHeading(page, "Reset your password");
+    expect(await marker(page)).toBe(1);
+  });
+
+  test("TP-5.22 (d): Privacy notice from /sign-in → focus on the new page's h1, announced; no document load", async ({
+    page,
+  }) => {
+    await openSignIn(page);
+    await markDocument(page);
+
+    await page
+      .locator("main")
+      .getByRole("link", { name: catalogText("Privacy notice") })
+      .press("Enter");
+
+    await expect(page).toHaveURL((u) => u.pathname === "/privacy");
+    await expectFocusedHeading(page, "Privacy notice");
+    expect(await marker(page)).toBe(1);
+  });
+});
+
+// TP-5.23 (A-119 Q-2): the reset page focuses the new state's h1 after a submit or Retry.
+test.describe("TP-5.23: the reset page moves focus to the new state's h1", () => {
+  test("TP-5.23 (a): 5 wrong codes → the 'Too many wrong codes. Request a new link.' panel, its h1 'Reset your password' focused", async ({
+    page,
+    request,
+  }) => {
+    const { email, auth } = await twoStepUser(page, request, "Reset Focus Person");
+    await openResetLink(page, request, email);
+    const main = page.locator("main");
+    await newPasswordField(main).fill(NEW_PASSWORD);
+    const codeField = main.getByLabel(catalogText("Code from your authenticator app"));
+
+    for (let i = 0; i < 5; i += 1) {
+      await codeField.fill(auth.wrongCode());
+      const answer = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+      await saveButton(page).click();
+      expect((await answer).status()).toBe(400);
+    }
+
+    await expect(
+      main.getByText(looseText("Too many wrong codes. Request a new link.")),
+    ).toBeVisible();
+    const h1 = page.locator("main h1");
+    await expect(h1).toHaveText(catalogText("Reset your password"));
+    await expect(h1).toBeFocused();
+  });
+
+  test("TP-5.23 (b): a preview 500, then Try again → the form, focus on 'Choose a new password'", async ({
+    page,
+    request,
+  }) => {
+    const { email } = await twoStepUser(page, request, "Reset Retry Person");
+    const token = await requestResetToken(request, email);
+    await page.route(
+      "**/api/v1/auth/password-reset/preview",
+      (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({
+            defined: false,
+            code: "INTERNAL",
+            status: 500,
+            message: "Internal error",
+          }),
+        }),
+      { times: 1 },
+    );
+    await page.context().clearCookies();
+    await page.goto(`/reset-password#t=${token}`);
+    const retry = page.locator("main").getByRole("button", { name: catalogText("Try again") });
+    await expect(retry).toBeVisible();
+    const previewed = page.waitForResponse(isPost("/api/v1/auth/password-reset/preview"));
+
+    await retry.click();
+
+    expect((await previewed).status()).toBe(200);
+    const h1 = page.locator("main h1");
+    await expect(h1).toHaveText(catalogText("Choose a new password"));
+    await expect(newPasswordField(page.locator("main"))).toBeVisible();
+    await expect(h1).toBeFocused();
+  });
+});
+
+// TP-5.25 (f) (A-119 Q-3): the token survives a reload of the tab.
+test("TP-5.25 (f): open a valid link, reload, save → the form after the reload, then signed in on the home", async ({
+  page,
+  request,
+}) => {
+  const user = await createUser(request);
+  const token = await requestResetToken(request, user.email);
+  await page.goto(`/reset-password#t=${token}`);
+  const main = page.locator("main");
+  await expect(newPasswordField(main)).toBeVisible();
+
+  await page.reload();
+
+  await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
+  await expect(newPasswordField(main)).toBeVisible();
+  await newPasswordField(main).fill(NEW_PASSWORD);
+  const done = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+  await saveButton(page).click();
+  expect((await done).status()).toBe(200);
+  await expect(page).toHaveURL((u) => u.pathname === "/");
+  await signInByApi(request, user.email, NEW_PASSWORD);
+});
+
+// TP-5.28 (A-119 D-5): a signed-in visitor on a reset link is asked to sign out first.
+test.describe("TP-5.28: a reset link opened while signed in", () => {
+  const signedInAs = (email: string) =>
+    looseText(`You're signed in as ${email}. Sign out to use this reset link.`);
+
+  /** Signs `email` in through the sign-in page and waits for the home. */
+  async function signInThroughUi(page: Page, email: string): Promise<void> {
+    await submitSignIn(page, email);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+  }
+
+  /** Records the preview requests `page` sends. */
+  function recordPreviews(page: Page): string[] {
+    const previews: string[] = [];
+    page.on("request", (r) => {
+      if (
+        r.method() === "POST" &&
+        new URL(r.url()).pathname === "/api/v1/auth/password-reset/preview"
+      ) {
+        previews.push(r.url());
+      }
+    });
+    return previews;
+  }
+
+  test("TP-5.28 (a), (b): signed in as A, B's link → 'You're signed in as <A>. Sign out to use this reset link.' and no preview; Sign out and continue → the form, then signed in as B", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Reset Signed In A" });
+    const b = await createUser(request, { name: "Reset Signed In B" });
+    await signInThroughUi(page, a.email);
+    const token = await requestResetToken(request, b.email);
+    const previews = recordPreviews(page);
+
+    await page.goto(`/reset-password#t=${token}`);
+
+    const main = page.locator("main");
+    await expect(main.getByText(signedInAs(a.email))).toBeVisible();
+    await expect(newPasswordField(main)).toHaveCount(0);
+    expect(previews).toEqual([]);
+
+    const previewed = page.waitForResponse(isPost("/api/v1/auth/password-reset/preview"));
+    await main.getByRole("button", { name: catalogText("Sign out and continue") }).click();
+
+    expect((await previewed).status()).toBe(200);
+    await expect(newPasswordField(main)).toBeVisible();
+    await newPasswordField(main).fill(NEW_PASSWORD);
+    const done = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
+    await saveButton(page).click();
+    expect((await done).status()).toBe(200);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    const me = await page.request.get("/api/v1/me", { headers: WEB_CLIENT });
+    expect(me.status()).toBe(200);
+    expect(((await me.json()) as { email: string }).email).toBe(b.email);
+  });
+
+  test("TP-5.28 (c): signed in as A, A's own link → the same 'You're signed in as <A>…' and no preview", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Reset Signed In Self" });
+    await signInThroughUi(page, a.email);
+    const token = await requestResetToken(request, a.email);
+    const previews = recordPreviews(page);
+
+    await page.goto(`/reset-password#t=${token}`);
+
+    const main = page.locator("main");
+    await expect(main.getByText(signedInAs(a.email))).toBeVisible();
+    await expect(
+      main.getByRole("button", { name: catalogText("Sign out and continue") }),
+    ).toBeVisible();
+    await expect(newPasswordField(main)).toHaveCount(0);
+    expect(previews).toEqual([]);
+  });
+});
+
 // TP-5.19 (A-113, A-115): the reset page's two-step branch and the plain form's rate limit.
 test.describe("TP-5.19: the reset page with two-step, and its rate limit", () => {
   const STEP_UP_CODE = "Code from your authenticator app";
   const WRONG_CODE = "That code didn't work. Check your app and try again.";
   const RESET_DONE = "Password changed. You've been signed out everywhere else.";
 
-  const saveButton = (page: Page) =>
-    page.locator("main").getByRole("button", { name: catalogText("Save password") });
   /** One toast (F-156's list item), with its action buttons. */
   const toastItem = (page: Page, text: RegExp) =>
     page.locator("ol > li").filter({ has: page.getByText(text) });
-
-  /** A two-step user signed up and set up in `page` (codes acknowledged). */
-  async function twoStepUser(page: Page, request: APIRequestContext, name: string) {
-    const email = uniqueEmail();
-    const { token } = await createInvitation(request, { email });
-    await signUpThroughUi(page, token, name);
-    const { auth, codes } = await enableTwoStep(page, { acknowledge: true });
-    return { email, auth, codes };
-  }
 
   /** Spends `codes` through auth.signIn and auth.verifyTwoStep (body delivery). */
   async function useRecoveryCodes(request: APIRequestContext, email: string, codes: string[]) {
@@ -664,19 +953,6 @@ test.describe("TP-5.19: the reset page with two-step, and its rate limit", () =>
       });
       expect(verify.status(), await verify.text()).toBe(200);
     }
-  }
-
-  /** Requests a link for `email` over the API and opens it signed out. */
-  async function openResetLink(page: Page, request: APIRequestContext, email: string) {
-    const requested = await request.post("/api/v1/auth/password-reset/request", {
-      headers: WEB_CLIENT,
-      data: { email },
-    });
-    expect(requested.status()).toBe(200);
-    const token = await resetTokenFor(request, email);
-    await page.context().clearCookies();
-    await page.goto(`/reset-password#t=${token}`);
-    await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
   }
 
   test("TP-5.19 (a): the two-step user's link: the field labelled 'Code from your authenticator app'; a wrong code → 'That code didn't work…' on it with the new password kept; then the right code → the home with 'Password changed. You've been signed out everywhere else.'", async ({
