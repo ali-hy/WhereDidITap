@@ -24,6 +24,7 @@ import {
   googleIdentityOf,
   googleNonce,
   GOOGLE_SIGNIN_FAILED,
+  GOOGLE_UNAVAILABLE,
   runAndroidFlow,
   sessionsOf,
   sha256Bytes,
@@ -54,6 +55,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await resetBetweenTests(g.testDb);
   g.clock.set(T0);
+  g.fake.failJwks(null);
 });
 
 /** A user with a linked Google identity. */
@@ -80,7 +82,7 @@ describe("TP-6.10: auth.googleNonce and auth.googleAndroid (F-84, F-85)", () => 
     expect(ms(rows[0]?.["expires_at"])).toBe(NOW.add({ minutes: 10 }).epochMilliseconds);
   });
 
-  it("TP-6.10: nonce → an ID token with azp = the Android client → signed in, tokens in the body, an android google session; the nonce consumed", async () => {
+  it('TP-6.10: nonce → an ID token with azp = the Android client → signed in, tokens in the body, returnTo "/" (A-123), an android google session; the nonce consumed', async () => {
     const { user, sub } = await linkedUser();
 
     const { res } = await runAndroidFlow(g, {
@@ -93,7 +95,7 @@ describe("TP-6.10: auth.googleNonce and auth.googleAndroid (F-84, F-85)", () => 
       status: string;
       tokens: { accessToken: string; refreshToken: string } | null;
     };
-    expect(body).toMatchObject({ status: "signed_in", recoveryCodesLeft: null });
+    expect(body).toMatchObject({ status: "signed_in", recoveryCodesLeft: null, returnTo: "/" });
     expect(body.tokens?.accessToken).toMatch(TOKEN("bma"));
     expect(body.tokens?.refreshToken).toMatch(TOKEN("bmr"));
     const sessions = await sessionsOf(h, user.id);
@@ -169,6 +171,48 @@ describe("TP-6.10: auth.googleNonce and auth.googleAndroid (F-84, F-85)", () => 
 
     expect(errorOf(unknown)).toEqual(GOOGLE_SIGNIN_FAILED);
     expect(errorOf(late)).toEqual(GOOGLE_SIGNIN_FAILED);
+  });
+
+  it("TP-6.10: the JWKS endpoint unreachable → 503 GOOGLE_UNAVAILABLE with the nonce still unconsumed; once the keys load again the same token signs in (A-123)", async () => {
+    const { user, sub } = await linkedUser();
+    const { nonce } = (await googleNonce(g, "sign_in")).json() as { nonce: string };
+    const idToken = androidIdToken(g, { sub, email: user.email, nonce });
+    g.fake.failJwks(new TypeError("fetch failed"));
+
+    const res = await googleAndroid(g, { idToken });
+
+    expect(res.status).toBe(503);
+    expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);
+    const rows = await challengeRows(h, "google_nonce");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.["consumed_at"]).toBeNull();
+    expect(await sessionsOf(h, user.id)).toEqual([]);
+
+    g.fake.failJwks(null);
+    const retry = await googleAndroid(g, { idToken });
+
+    expect(retry.status, retry.body).toBe(200);
+    expect(retry.json()).toMatchObject({ status: "signed_in" });
+  });
+
+  it("TP-6.10: a sign_up nonce with the token of an invitation that expired → 410 INVITATION_EXPIRED; no ticket", async () => {
+    const { token } = await invitationFactory(h, {
+      email: "droid-late@example.com",
+      now: NOW,
+      withToken: true,
+      expiresAt: NOW.add({ minutes: 5 }),
+    });
+    const { nonce } = (await googleNonce(g, "sign_up")).json() as { nonce: string };
+    g.clock.advance({ minutes: 6 });
+
+    const res = await googleAndroid(g, {
+      idToken: androidIdToken(g, { sub: "s-late", email: "droid-late@example.com", nonce }),
+      invitationToken: token ?? "",
+    });
+
+    expect(res.status).toBe(410);
+    expect(errorOf(res)).toMatchObject({ defined: true, code: "INVITATION_EXPIRED", status: 410 });
+    expect(await challengeRows(h, "google_signup")).toEqual([]);
   });
 
   it("TP-6.10x: an ID token that doesn't verify (signed by another key) → 400 GOOGLE_SIGNIN_FAILED", async () => {

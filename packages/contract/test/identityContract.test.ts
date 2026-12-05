@@ -1,5 +1,5 @@
-// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-6's expectations, plus
-// extra cases TP-0.25x (the shared schemas) and TP-0.42x (the error map).
+// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-6's expectations, TP-6.37's
+// contract half (A-123), plus extra cases TP-0.25x (the shared schemas) and TP-0.42x (the error map).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -503,6 +503,38 @@ const CATALOG: [string, number, string, unknown][] = [
   ["DELETION_IN_PROGRESS", 409, "Deletion in progress", undefined],
   ["OWNER_CANNOT_BE_DELETED", 409, "The owner cannot be deleted", undefined],
 ];
+
+describe("TP-6.37: googleLinked on the signed_in result (A-123), contract half", () => {
+  const signedIn = { status: "signed_in", tokens: null, recoveryCodesLeft: null };
+  const cases = [
+    ["SignInResult", SignInResult, signedIn],
+    ["GoogleResult", GoogleResult, { ...signedIn, returnTo: "/" }],
+  ] as const;
+
+  it.each(cases)(
+    "TP-6.37: %s parses a signed_in with googleLinked: true and keeps the key",
+    (_name, schema, base) => {
+      const parsed = schema.safeParse({ ...base, googleLinked: true });
+
+      expect(parsed.success).toBe(true);
+      expect(parsed.data).toEqual({ ...base, googleLinked: true });
+    },
+  );
+
+  it.each(cases)(
+    "TP-6.37: %s parses a signed_in without googleLinked, and adds no key",
+    (_name, schema, base) => {
+      const parsed = schema.safeParse(base);
+
+      expect(parsed.success).toBe(true);
+      expect(parsed.data !== undefined && "googleLinked" in parsed.data).toBe(false);
+    },
+  );
+
+  it.each(cases)("TP-6.37: %s rejects googleLinked: false", (_name, schema, base) => {
+    expect(ok(schema, { ...base, googleLinked: false })).toBe(false);
+  });
+});
 
 type ErrorEntry = {
   status: number;

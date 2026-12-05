@@ -18,6 +18,7 @@ import {
 } from "node:crypto";
 import { fixedClock, Temporal, type Clock, type MutableClock } from "@budmon/shared";
 import type { FastifyInstance } from "fastify";
+import { errors as joseErrors } from "jose";
 import type { WorkerContainer } from "../../src/platform/container.js";
 import { createApiServer } from "../../src/platform/http/server.js";
 import { createMemoryObjectStore } from "../../src/platform/storage/memoryObjectStore.js";
@@ -236,8 +237,13 @@ export interface FakeGoogle {
   readonly fetch: typeof fetch;
   /** The key ID in every token's header. */
   readonly kid: string;
-  /** A local key set for `createGoogleOidc`'s `jwks`: the run's key, by `kid`. */
+  /**
+   * A local key set for `createGoogleOidc`'s `jwks`: the run's key, by `kid`. Another `kid` →
+   * jose's `JWKSNoMatchingKey`, as a real key set; while `failJwks` holds an error, that error.
+   */
   readonly jwks: (header: { kid?: string }) => Promise<KeyObject>;
+  /** Makes `jwks` throw `error` (a key-source failure, F-80) until called with null. */
+  failJwks(error: Error | null): void;
   /** Every token request: its URL, init and form body. */
   readonly tokenRequests: { url: string; init: RequestInit | undefined; form: URLSearchParams }[];
   publicJwks(): { keys: JsonWebKey[] };
@@ -263,6 +269,7 @@ export function fakeGoogle(opts: { clock: Clock; clientId: string; kid?: string 
   const codes = new Map<string, FakeIdToken>();
   const queued: (() => Promise<Response>)[] = [];
   const tokenRequests: FakeGoogle["tokenRequests"] = [];
+  let jwksFailure: Error | null = null;
   const part = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 
   const signJwt = (payload: Record<string, unknown>): string => {
@@ -319,9 +326,14 @@ export function fakeGoogle(opts: { clock: Clock; clientId: string; kid?: string 
     fetch: fakeFetch,
     kid,
     jwks: (header) =>
-      header.kid === kid
-        ? Promise.resolve(publicKey)
-        : Promise.reject(new Error(`fake Google: no key ${String(header.kid)}`)),
+      jwksFailure !== null
+        ? Promise.reject(jwksFailure)
+        : header.kid === kid
+          ? Promise.resolve(publicKey)
+          : Promise.reject(new joseErrors.JWKSNoMatchingKey()),
+    failJwks: (error) => {
+      jwksFailure = error;
+    },
     tokenRequests,
     publicJwks: () => ({
       keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" }],

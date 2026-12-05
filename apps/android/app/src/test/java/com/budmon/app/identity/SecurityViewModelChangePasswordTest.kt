@@ -544,9 +544,10 @@ class SecurityViewModelChangePasswordTest {
     }
 
     @Test
-    fun `TP-5_16x requestConfirmation cancelled - false, Google - false at once without a request (until S-6)`() = runTest {
+    fun `TP-5_16x requestConfirmation cancelled - false, Google asks like the other factors (A-123), cancelled - false`() = runTest {
         viewModel()
         var cancelled: Boolean? = null
+        var google: Boolean? = null
 
         launch { cancelled = coordinator.requestConfirmation(ConfirmFactor.TwoStep) }
         advanceUntilIdle()
@@ -555,7 +556,11 @@ class SecurityViewModelChangePasswordTest {
         advanceUntilIdle()
         assertEquals(false, cancelled)
 
-        val google = coordinator.requestConfirmation(ConfirmFactor.Google)
+        launch { google = coordinator.requestConfirmation(ConfirmFactor.Google) }
+        advanceUntilIdle()
+        assertEquals(ConfirmFactor.Google, coordinator.request.value)
+        coordinator.cancel()
+        advanceUntilIdle()
 
         assertEquals(false, google)
         assertNull(coordinator.request.value)

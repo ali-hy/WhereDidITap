@@ -1,8 +1,10 @@
 // F-80 GoogleOidc (identity LLD §4.7, §7.1): the authorization URL, the code exchange and the ID
-// token checks, against §10.1's in-process fake Google (local JWKS, fake token fetch). TP-6.1, plus
-// extra cases TP-6.1x.
+// token checks, against §10.1's in-process fake Google (local JWKS, fake token fetch) and a local
+// JWKS endpoint for the default remote key set. TP-6.1, plus extra cases TP-6.1x.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { fixedClock, Temporal } from "@budmon/shared";
 import { describe, expect, it } from "vitest";
 import { createPkcePair } from "../../../src/platform/crypto/oauth.js";
@@ -362,18 +364,6 @@ describe("TP-6.1: verifyIdToken", () => {
     expect(reasons).toEqual(["invalid_token", "invalid_token", "invalid_token"]);
   });
 
-  it("TP-6.1x: a token signed by another key (same kid), and a token that isn't a JWT → GoogleError invalid_token", async () => {
-    const { fake, oidc } = setup();
-    const other = fakeGoogle({ clock: fixedClock(T0), clientId: CLIENT_ID, kid: fake.kid });
-
-    const reasons = [
-      (await googleErrorOf(oidc.verifyIdToken(other.idToken({}), EXPECT))).reason,
-      (await googleErrorOf(oidc.verifyIdToken("not-a-jwt", EXPECT))).reason,
-    ];
-
-    expect(reasons).toEqual(["invalid_token", "invalid_token"]);
-  });
-
   it("TP-6.1x: an azp listed among several authorized parties (an Android client) verifies", async () => {
     const { fake, oidc } = setup();
     const android = "android-1.apps.googleusercontent.com";
@@ -388,18 +378,180 @@ describe("TP-6.1: verifyIdToken", () => {
 
     expect(claims.sub).toBe("s-4");
   });
+});
 
-  it("TP-6.1x: a JWKS that can't be fetched (the default remote set, endpoint refusing connections) → GoogleError unavailable", async () => {
+/** A local JWKS endpoint answering by `mode`; every connection is destroyed on close. */
+async function jwksServer(
+  mode: "keys" | "500" | "hang" | "not_a_key_set",
+  keys: () => unknown,
+): Promise<{ url: URL; requests: () => number; close: () => Promise<void> }> {
+  let requests = 0;
+  const sockets = new Set<Socket>();
+  const server = createServer((_req, res) => {
+    requests += 1;
+    if (mode === "hang") return;
+    if (mode === "500") {
+      res.writeHead(500, { "content-type": "application/json" }).end('{"error":"internal"}');
+      return;
+    }
+    const body = mode === "keys" ? keys() : { not: "a key set" };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: new URL(`http://127.0.0.1:${String(port)}/oauth2/v3/certs`),
+    requests: () => requests,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+/** F-80 with the default remote key set (no `jwks`) fetching from `jwksUrl`. */
+function remoteSetup(jwksUrl: URL) {
+  const clock = fixedClock(T0);
+  const fake = fakeGoogle({ clock, clientId: CLIENT_ID });
+  const oidc = createGoogleOidc(cfg, {
+    fetch: fake.fetch,
+    clock,
+    endpoints: { ...fake.endpoints, jwks: jwksUrl },
+  });
+  return { fake, oidc };
+}
+
+describe("TP-6.1: verifyIdToken, key-source failures (unavailable) and token failures (invalid_token) (A-123)", () => {
+  it("TP-6.1x: the default remote key set, served by the JWKS endpoint, verifies a valid token", async () => {
     const clock = fixedClock(T0);
     const fake = fakeGoogle({ clock, clientId: CLIENT_ID });
-    const oidc = createGoogleOidc(cfg, {
-      fetch: fake.fetch,
-      clock,
-      endpoints: { ...fake.endpoints, jwks: new URL("http://127.0.0.1:9/oauth2/v3/certs") },
-    });
+    const server = await jwksServer("keys", () => fake.publicJwks());
+    try {
+      const oidc = createGoogleOidc(cfg, {
+        fetch: fake.fetch,
+        clock,
+        endpoints: { ...fake.endpoints, jwks: server.url },
+      });
+
+      const claims = await oidc.verifyIdToken(fake.idToken({ sub: "s-r", nonce: "n" }), EXPECT);
+
+      expect(claims.sub).toBe("s-r");
+      expect(server.requests()).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("TP-6.1: the JWKS endpoint refusing connections → GoogleError unavailable", async () => {
+    const { fake, oidc } = remoteSetup(new URL("http://127.0.0.1:9/oauth2/v3/certs"));
 
     const error = await googleErrorOf(oidc.verifyIdToken(fake.idToken({ nonce: "n" }), EXPECT));
 
     expect(error.reason).toBe("unavailable");
   }, 20_000);
+
+  it("TP-6.1: the JWKS endpoint answering 500 → GoogleError unavailable", async () => {
+    const server = await jwksServer("500", () => ({}));
+    try {
+      const { fake, oidc } = remoteSetup(server.url);
+
+      const error = await googleErrorOf(oidc.verifyIdToken(fake.idToken({ nonce: "n" }), EXPECT));
+
+      expect(error.reason).toBe("unavailable");
+      expect(server.requests()).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("TP-6.1: the JWKS endpoint never answering (jose's 10 s timeout) → GoogleError unavailable", async () => {
+    const server = await jwksServer("hang", () => ({}));
+    try {
+      const { fake, oidc } = remoteSetup(server.url);
+
+      const error = await googleErrorOf(oidc.verifyIdToken(fake.idToken({ nonce: "n" }), EXPECT));
+
+      expect(error.reason).toBe("unavailable");
+    } finally {
+      await server.close();
+    }
+  }, 25_000);
+
+  it("TP-6.1x: the JWKS endpoint answering 200 with a body that isn't a key set → GoogleError unavailable", async () => {
+    const server = await jwksServer("not_a_key_set", () => ({}));
+    try {
+      const { fake, oidc } = remoteSetup(server.url);
+
+      const error = await googleErrorOf(oidc.verifyIdToken(fake.idToken({ nonce: "n" }), EXPECT));
+
+      expect(error.reason).toBe("unavailable");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("TP-6.1: an injected jwks that throws a TypeError → GoogleError unavailable", async () => {
+    const { fake, oidc } = setup();
+    fake.failJwks(new TypeError("fetch failed"));
+
+    const error = await googleErrorOf(oidc.verifyIdToken(fake.idToken({ nonce: "n" }), EXPECT));
+
+    expect(error.reason).toBe("unavailable");
+  });
+
+  it("TP-6.1: a token whose kid the served set lacks → GoogleError invalid_token", async () => {
+    const clock = fixedClock(T0);
+    const fake = fakeGoogle({ clock, clientId: CLIENT_ID });
+    const stranger = fakeGoogle({ clock, clientId: CLIENT_ID, kid: "kid-not-in-the-set" });
+    const server = await jwksServer("keys", () => fake.publicJwks());
+    try {
+      const oidc = createGoogleOidc(cfg, {
+        fetch: fake.fetch,
+        clock,
+        endpoints: { ...fake.endpoints, jwks: server.url },
+      });
+
+      const error = await googleErrorOf(
+        oidc.verifyIdToken(stranger.idToken({ nonce: "n" }), EXPECT),
+      );
+
+      expect(error.reason).toBe("invalid_token");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("TP-6.1x: a token whose kid an injected local set lacks (jose's JWKSNoMatchingKey) → GoogleError invalid_token", async () => {
+    const { oidc } = setup();
+    const stranger = fakeGoogle({ clock: fixedClock(T0), clientId: CLIENT_ID, kid: "other-kid" });
+
+    const error = await googleErrorOf(oidc.verifyIdToken(stranger.idToken({ nonce: "n" }), EXPECT));
+
+    expect(error.reason).toBe("invalid_token");
+  });
+
+  it("TP-6.1: a token signed by another key under the set's kid → GoogleError invalid_token", async () => {
+    const { fake, oidc } = setup();
+    const forger = fakeGoogle({ clock: fixedClock(T0), clientId: CLIENT_ID, kid: fake.kid });
+
+    const error = await googleErrorOf(oidc.verifyIdToken(forger.idToken({ nonce: "n" }), EXPECT));
+
+    expect(error.reason).toBe("invalid_token");
+  });
+
+  it("TP-6.1: not-a-jwt → GoogleError invalid_token", async () => {
+    const { oidc } = setup();
+
+    const error = await googleErrorOf(oidc.verifyIdToken("not-a-jwt", EXPECT));
+
+    expect(error.reason).toBe("invalid_token");
+  });
 });

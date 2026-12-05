@@ -261,7 +261,7 @@ describe("TP-6.9: confirming with Google (me.googleStart confirm)", () => {
     return { user, sub, session };
   }
 
-  it("TP-6.9: starting confirm for a user with no linked Google → 400 GOOGLE_ACCOUNT_MISMATCH (no email); no challenge", async () => {
+  it("TP-6.9: starting confirm for a user with no linked Google → 400 GOOGLE_ACCOUNT_MISMATCH with data {} (no email key, A-123); no challenge", async () => {
     const other = await userFactory(h);
     await passwordFactory(h, other.id);
     const session = await webSession(h, other.id, { now: NOW });
@@ -269,13 +269,13 @@ describe("TP-6.9: confirming with Google (me.googleStart confirm)", () => {
     const res = await googleStart(g, { intent: "confirm", returnTo: "/" }, { session });
 
     expect(res.status).toBe(400);
-    expect(errorOf(res)).toMatchObject({
+    expect(errorOf(res)).toEqual({
       defined: true,
       code: "GOOGLE_ACCOUNT_MISMATCH",
       status: 400,
       message: "Wrong Google account",
+      data: {},
     });
-    expect((errorOf(res).data as { email?: unknown } | undefined)?.email).toBeUndefined();
     expect(await challengeRows(h, "google_web")).toEqual([]);
   });
 

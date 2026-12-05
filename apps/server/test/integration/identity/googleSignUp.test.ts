@@ -197,7 +197,7 @@ describe("TP-6.7: Google sign-up with a ticket (F-86 sign_up, F-41)", () => {
     expect(await countUsers()).toBe(0);
   });
 
-  it("TP-6.7x: a ticket already consumed (its invitation still pending) → 400 SIGNUP_TICKET_INVALID", async () => {
+  it("TP-6.7: a ticket consumed in setup (F-12) while its invitation is still pending → 400 SIGNUP_TICKET_INVALID; no user; the invitation still pending", async () => {
     const i1 = await invitation();
     const ticket = await ticketFor(i1, { sub: "s-used", email: i1.email });
     const row = await ticketRow(ticket);
@@ -208,6 +208,29 @@ describe("TP-6.7: Google sign-up with a ticket (F-86 sign_up, F-41)", () => {
     expect(res.status).toBe(400);
     expect(errorOf(res)).toEqual(SIGNUP_TICKET_INVALID);
     expect(await countUsers()).toBe(0);
+    expect(await invitationStatus(i1.invitationId)).toBe("pending");
+  });
+
+  it("TP-6.7: reusing the ticket after the successful sign-up → 409 INVITATION_USED { recent: true, inviterName, origin } (F-41 step 4.1 runs before the ticket, A-50, A-123); still one user and one Google identity", async () => {
+    const inviter = await userFactory(h, { displayName: "Dev Owner" });
+    const i1 = await invitation({ inviterUserId: inviter.id });
+    const ticket = await ticketFor(i1, { sub: "s-reuse", email: i1.email });
+    const first = await acceptWithTicket(i1.token, ticket);
+    expect(first.status, first.body).toBe(200);
+    g.clock.advance({ minutes: 1 });
+
+    const res = await acceptWithTicket(i1.token, ticket);
+
+    expect(res.status).toBe(409);
+    expect(errorOf(res)).toEqual({
+      defined: true,
+      code: "INVITATION_USED",
+      status: 409,
+      message: "Invitation already used",
+      data: { recent: true, inviterName: "Dev Owner", origin: "direct" },
+    });
+    expect(await countUsers()).toBe(2);
+    expect(await googleIdentityCount(h)).toBe(1);
   });
 
   it("TP-6.7x: a well-formed ticket that was never issued → 400 SIGNUP_TICKET_INVALID", async () => {
