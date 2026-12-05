@@ -231,8 +231,8 @@ export async function changePassword(
   return withTransaction(
     deps.database,
     async (tx) => {
-      await requireConfirmedTx(deps, tx, principal);
       const user = await ownUser(tx, principal, true);
+      await requireConfirmedTx(deps, tx, principal);
       const now = deps.clock.now();
       await resetsRepo.invalidateOthers(tx, user.id, null, toDate(now));
       const current = await credentialsRepo.getPasswordHash(tx, user.id);
@@ -273,8 +273,8 @@ export async function addPassword(
   await withTransaction(
     deps.database,
     async (tx) => {
-      await requireConfirmedTx(deps, tx, principal);
       const user = await ownUser(tx, principal, true);
+      await requireConfirmedTx(deps, tx, principal);
       await resetsRepo.invalidateOthers(tx, user.id, null, toDate(deps.clock.now()));
       if ((await credentialsRepo.getPasswordHash(tx, user.id)) !== null) {
         throw new PasswordAlreadySetError();

@@ -34,7 +34,7 @@ export async function requireConfirmedTx(
     throw new RangeError("maxAgeSeconds must be an integer from 1 to 600");
   }
   const session = await sessionsRepo.findById(h, principal.sessionId);
-  if (session === null) throw new UnauthenticatedError();
+  if (session === null || session.revokedAt !== null) throw new UnauthenticatedError();
   const limit = deps.clock.now().epochMilliseconds - maxAgeSeconds * 1000;
   if (session.confirmedAt !== null && session.confirmedAt.getTime() >= limit) return;
   throw new ConfirmationRequiredError(await confirmationFactor(deps, h, principal.userId));

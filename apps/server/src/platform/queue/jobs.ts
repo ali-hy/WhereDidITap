@@ -16,7 +16,7 @@ export interface JobDefinition<P> {
   readonly expireInSeconds: number;
   readonly policy: QueuePolicy;
   /** Jobs fetched and handled per batch, 1 to 20; a full batch is followed by another at once. */
-  readonly batchSize?: number;
+  readonly batchSize: number;
   readonly cron?: string;
   /** A-227: a general job that worker-capture may enqueue (F-75b's INSERT policy). */
   readonly sendableFromCapture?: boolean;
