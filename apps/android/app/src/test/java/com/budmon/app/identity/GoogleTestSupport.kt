@@ -1,14 +1,10 @@
 // S-6 test fixtures (identity LLD §8.2's S-6 block, A-123), owned by the test-architect.
 // - FakeGoogleClient: the injectable GoogleCredentialClient; records each signIn and answers from
 //   `answer` (a Token by default); `hold()` makes the next answers wait for `release()`.
-// - UNKNOWN_TEXTS: ApiError.Unknown's texts.
 // - S-6 paths (§7) and wire JSON for auth.googleAndroid's GoogleResult answers.
 package com.budmon.app.identity
 
 import android.app.Activity
-import com.budmon.app.core.error.Operation
-import com.budmon.app.core.error.UiText
-import com.budmon.app.core.network.ApiError
 import com.budmon.app.identity.google.GoogleCredentialClient
 import com.budmon.app.identity.google.GoogleCredentialResult
 import io.mockk.mockk
@@ -20,12 +16,6 @@ const val GOOGLE_ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.google-id-token.sig"
 
 /** A nonce as the server issues it. */
 const val GOOGLE_NONCE = "nonce-from-the-server-0123456789abcdefABCDEF"
-
-/**
- * "ApiError.Unknown's text" (§8.2's S-6 block) for any operation: the block doesn't say which
- * operation those lines use (reported to the planner), so tests accept each one's text.
- */
-val UNKNOWN_TEXTS: Set<UiText> = Operation.entries.map { IdentityErrorMessages.forError(ApiError.Unknown, it) }.toSet()
 
 /** Any Activity: the fake never touches it (§8.2's S-6 block). */
 fun anyActivity(): Activity = mockk(relaxed = true)

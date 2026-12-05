@@ -239,7 +239,7 @@ class ConfirmationCoordinatorGoogleTest {
     }
 
     @Test
-    fun `TP-6_33x Token with meGoogleAndroid answering Linked - ApiError Unknown's text, the sheet open`() = runTest {
+    fun `TP-6_33 Token with meGoogleAndroid answering Linked - ApiError Unknown's read text (A-124), the sheet open`() = runTest {
         coEvery { repository.meGoogleAndroid("t") } returns MeGoogleOutcome.Linked
         google.answer = { GoogleCredentialResult.Token("t") }
         val coordinator = coordinator()
@@ -248,8 +248,10 @@ class ConfirmationCoordinatorGoogleTest {
         coordinator.submitGoogle(activity)
         advanceUntilIdle()
 
-        assertTrue(coordinator.form.value.formError in UNKNOWN_TEXTS)
+        assertEquals(IdentityErrorMessages.forError(ApiError.Unknown, Operation.Read), coordinator.form.value.formError)
         assertEquals(ConfirmFactor.Google, coordinator.request.value)
+        assertFalse(coordinator.form.value.busy)
+        assertFalse(outcome.isCompleted)
         coordinator.cancel()
         assertNull(outcome.await().getOrThrow())
     }

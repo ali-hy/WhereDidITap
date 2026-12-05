@@ -248,17 +248,37 @@ class InviteViewModelGoogleTest {
     }
 
     @Test
-    fun `TP-6_41x googleAndroid answering Ready (a sign_up nonce never signs in) - ApiError Unknown's text, nothing stored`() = runTest {
-        coEvery { repository.googleAndroid(any(), any()) } returns GoogleSignInOutcome.Ready(pending, googleLinked = false)
-        val vm = joined()
+    fun `TP-6_41 googleAndroid answering Ready (a sign_up nonce never signs in) - ApiError Unknown's create text (A-124), still Join, nothing committed`() =
+        runTest {
+            coEvery { repository.googleAndroid(any(), any()) } returns GoogleSignInOutcome.Ready(pending, googleLinked = false)
+            val vm = joined()
 
-        vm.continueWithGoogle(activity)
-        advanceUntilIdle()
+            vm.continueWithGoogle(activity)
+            advanceUntilIdle()
 
-        assertTrue("${vm.formError}", vm.formError in UNKNOWN_TEXTS)
-        assertEquals(InviteState.Join(preview), vm.state)
-        coVerify(exactly = 0) { repository.commitSignIn(any()) }
-    }
+            assertEquals(IdentityErrorMessages.forError(ApiError.Unknown, Operation.Create), vm.formError)
+            assertEquals(InviteState.Join(preview), vm.state)
+            assertNull(vm.googleEmail)
+            assertFalse(vm.busy)
+            coVerify(exactly = 0) { repository.commitSignIn(any()) }
+        }
+
+    @Test
+    fun `TP-6_41 googleAndroid answering TwoStepRequired - ApiError Unknown's create text (A-124), still Join, nothing committed`() =
+        runTest {
+            coEvery { repository.googleAndroid(any(), any()) } returns
+                GoogleSignInOutcome.TwoStepRequired("bmc_" + "C".repeat(43), Instant.parse("2026-11-15T10:05:00Z"))
+            val vm = joined()
+
+            vm.continueWithGoogle(activity)
+            advanceUntilIdle()
+
+            assertEquals(IdentityErrorMessages.forError(ApiError.Unknown, Operation.Create), vm.formError)
+            assertEquals(InviteState.Join(preview), vm.state)
+            assertNull(vm.googleEmail)
+            assertFalse(vm.busy)
+            coVerify(exactly = 0) { repository.commitSignIn(any()) }
+        }
 
     @Test
     fun `TP-6_41x googleAndroid answering GOOGLE_ACCOUNT_IN_USE - formError that key's text (create), still Join`() = runTest {
@@ -292,6 +312,23 @@ class InviteViewModelGoogleTest {
         assertFalse(joined(FakeGoogleClient(isAvailable = false)).googleAvailable)
         assertTrue(joined().googleAvailable)
     }
+
+    @Test
+    fun `TP-6_41 continueWithGoogle with isAvailable false - ignored (A-124), no nonce, no Credential Manager call, nothing changed`() =
+        runTest {
+            val unavailable = FakeGoogleClient(isAvailable = false)
+            val vm = joined(unavailable)
+
+            vm.continueWithGoogle(activity)
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { repository.googleNonce(any()) }
+            assertTrue(unavailable.calls.isEmpty())
+            assertEquals(InviteState.Join(preview), vm.state)
+            assertFalse(vm.busy)
+            assertNull(vm.formError)
+            assertNull(vm.googleEmail)
+        }
 
     @Test
     fun `TP-6_41x continueWithGoogle twice while busy - one Credential Manager call`() = runTest {

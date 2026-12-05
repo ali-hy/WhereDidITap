@@ -108,22 +108,23 @@ describe("TP-0.20x: defaults and S-0's module", () => {
     ).toThrow(TypeError);
   });
 
-  it("TP-0.20x: S-0's module: erasureHandler and onGeneralWorkerStarted are null, routes empty without testRoutes", () => {
+  it("TP-0.20x: erasureHandler and onGeneralWorkerStarted are null; without testRoutes, routes holds only F-88's callback route (S-6)", () => {
     const m = createIdentityModule(base(), { hasher, commonPasswords: new Set() });
 
     expect(m.erasureHandler).toBeNull();
     expect(m.onGeneralWorkerStarted).toBeNull();
-    expect(m.routes).toEqual([]);
+    expect(m.routes).toHaveLength(1);
     expect(typeof m.authHook.authenticate).toBe("function");
   });
 
-  it("TP-0.20x: with testRoutes, routes holds one callback that calls it with the app and the deps", () => {
+  it("TP-0.20x: with testRoutes, routes holds F-88's route, then a callback that calls testRoutes with the app and the deps", () => {
     const testRoutes = vi.fn();
     const m = createIdentityModule(base(), { hasher, commonPasswords: new Set(), testRoutes });
     const app = {} as never;
 
-    expect(m.routes).toHaveLength(1);
-    m.routes[0]?.(app);
+    expect(m.routes).toHaveLength(2);
+    expect(testRoutes).not.toHaveBeenCalled();
+    m.routes[1]?.(app);
 
     expect(testRoutes).toHaveBeenCalledWith(app, m.deps);
   });

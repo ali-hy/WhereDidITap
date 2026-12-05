@@ -57,6 +57,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await resetBetweenTests(g.testDb);
   g.clock.set(T0);
+  g.fake.reset();
 });
 
 /** A user whose Google identity (sub) is linked, with a password. */

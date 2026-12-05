@@ -54,8 +54,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetBetweenTests(g.testDb);
+  g.fake.reset();
   g.clock.set(T0);
-  g.fake.failJwks(null);
 });
 
 /** A user with a linked Google identity. */

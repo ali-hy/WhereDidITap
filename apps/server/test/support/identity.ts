@@ -255,6 +255,8 @@ export interface FakeGoogle {
   codeFor(t: FakeIdToken): string;
   /** The token endpoint's next answer, instead of the code lookup. */
   answerNextToken(answer: () => Promise<Response>): void;
+  /** Clears the recorded token requests, queued answers, issued codes and any JWKS failure. */
+  reset(): void;
 }
 
 let fakeCodes = 0;
@@ -333,6 +335,12 @@ export function fakeGoogle(opts: { clock: Clock; clientId: string; kid?: string 
           : Promise.reject(new joseErrors.JWKSNoMatchingKey()),
     failJwks: (error) => {
       jwksFailure = error;
+    },
+    reset: () => {
+      tokenRequests.length = 0;
+      queued.length = 0;
+      codes.clear();
+      jwksFailure = null;
     },
     tokenRequests,
     publicJwks: () => ({

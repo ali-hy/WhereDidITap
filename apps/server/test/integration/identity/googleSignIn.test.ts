@@ -50,6 +50,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetBetweenTests(g.testDb);
+  g.fake.reset();
   g.clock.set(T0);
 });
 
