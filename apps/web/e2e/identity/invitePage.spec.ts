@@ -3,6 +3,7 @@
 // (as changed in S-3, A-74). TP-1.48, TP-1.51 to TP-1.54 (with TP-1.54x), TP-1.56 (a fragment
 // without t, A-65), TP-1.57 to TP-1.59 (stale responses and a hashchange during an accept, A-64),
 // and TP-1.32x (a bootstrap problem has no ask line, A-58; review B-2).
+// TP-5.32 (S-5, A-121 B-1): the emails in the join and signed-in lines are each in a <bdi dir="ltr">.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import type { Request } from "@playwright/test";
 import {
@@ -10,6 +11,7 @@ import {
   createInvitation,
   E2E_PASSWORD,
   expect,
+  expectEmailInBdi,
   looseText,
   openInvitation,
   signUpThroughUi,
@@ -526,5 +528,90 @@ test.describe("TP-1.57 to TP-1.59: stale responses and a hashchange during an ac
     const focused = await h1Focus(page);
     expect(focused.filter((t) => looseText("You've been invited").test(t))).toHaveLength(1);
     expect(focused.filter((t) => looseText("Set up your account").test(t))).toEqual([]);
+  });
+});
+
+test.describe("TP-5.32: emails on the invite page are in an LTR <bdi> (F-159, A-121 B-1)", () => {
+  const FSI = String.fromCharCode(0x2068);
+  const PDI = String.fromCharCode(0x2069);
+
+  /** The `<p>` in main whose whole text is `sentence` (marks tolerated). */
+  const paragraph = (page: Page, sentence: string) =>
+    page.locator("main p").filter({ hasText: looseText(sentence) });
+
+  test("TP-5.32 (a): signed in as A, B's link → invite.signedInAsOther with A's email alone in one <bdi dir=ltr>, no U+2068/U+2069 next to it", async ({
+    page,
+    request,
+  }) => {
+    const a = uniqueEmail();
+    const first = await createInvitation(request, { email: a });
+    await signUpThroughUi(page, first.token, "Bdi Person A");
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+
+    await page.goto(`/invite#t=${token}`);
+
+    const sentence = `You're signed in as ${a}. Sign out to accept this invitation.`;
+    await expect(page.getByText(looseText(sentence))).toBeVisible();
+    await expectEmailInBdi(paragraph(page, sentence), a);
+  });
+
+  test("TP-5.32 (b): an invitation with an inviter → invite.from with the invited email alone in one <bdi dir=ltr>, no marks next to it; the inviter's name still between U+2068 and U+2069", async ({
+    page,
+    request,
+  }) => {
+    const email = uniqueEmail();
+    const { token } = await createInvitation(request, {
+      email,
+      inviterEmail: "owner@budmon.local",
+    });
+
+    await openInvitation(page, token);
+
+    const sentence = `Dev Owner invited ${email} to join.`;
+    await expect(page.getByText(looseText(sentence))).toBeVisible();
+    const line = paragraph(page, sentence);
+    await expectEmailInBdi(line, email);
+    expect(await line.textContent()).toContain(`${FSI}Dev Owner${PDI}`);
+  });
+
+  test("TP-5.32 (c): an invitation with no inviter → invite.forEmail with the invited email alone in one <bdi dir=ltr>, no marks next to it", async ({
+    page,
+    request,
+  }) => {
+    const email = uniqueEmail();
+    const { token } = await createInvitation(request, { email });
+
+    await openInvitation(page, token);
+
+    const sentence = `This invitation is for ${email}.`;
+    await expect(page.getByText(looseText(sentence))).toBeVisible();
+    await expectEmailInBdi(paragraph(page, sentence), email);
+  });
+
+  test("TP-5.32 (d): a bootstrap invitation → invite.fromOwner with the invited email alone in one <bdi dir=ltr>, no marks next to it", async ({
+    page,
+  }) => {
+    // The test route makes direct invitations only, so the preview is answered here.
+    const email = uniqueEmail();
+    const token = `bmi_${"O".repeat(43)}`;
+    await page.route(`**${PREVIEW}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          invitationId: "0190a0b0-0000-7000-8000-000000000532",
+          email,
+          inviterName: null,
+          expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+          origin: "bootstrap",
+        }),
+      }),
+    );
+
+    await openInvitation(page, token);
+
+    const sentence = `Your owner invitation for ${email}.`;
+    await expect(page.getByText(looseText(sentence))).toBeVisible();
+    await expectEmailInBdi(paragraph(page, sentence), email);
   });
 });

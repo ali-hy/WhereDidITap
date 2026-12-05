@@ -1070,7 +1070,7 @@ describe("TP-5.18: concurrent resets, changes and adds (A-115 lock order)", () =
     }
   });
 
-  it("TP-5.18 (c): a reset and me.addPassword for a Google-only user, together → one stored password, the winner's; the reset losing → PASSWORD_ALREADY_SET or RESET_LINK_INVALID; the add losing → 401 UNAUTHENTICATED (A-117)", async () => {
+  it("TP-5.18 (c): a reset and me.addPassword for a Google-only user, together → one stored password, the winner's; the reset losing → RESET_LINK_INVALID (A-118); the add losing → 401 UNAUTHENTICATED (A-117)", async () => {
     const user = await googleOnlyUser();
     const session = await sessionFactory(h, {
       userId: user.id,
@@ -1102,7 +1102,9 @@ describe("TP-5.18: concurrent resets, changes and adds (A-115 lock order)", () =
       expect(addRes.status).toBe(401);
       expect(errorOf(addRes).code).toBe("UNAUTHENTICATED");
     } else {
-      expect(["PASSWORD_ALREADY_SET", "RESET_LINK_INVALID"]).toContain(errorOf(resetRes).code);
+      // A-118: the add invalidates outstanding links (F-74), so the reset finds its link gone.
+      expect(addRes.status).toBe(200);
+      expectLinkInvalid(resetRes);
     }
     const stored = resetRes.status === 200 ? viaReset : viaAdd;
     expect(await passwordIs(user.id, stored)).toBe(true);

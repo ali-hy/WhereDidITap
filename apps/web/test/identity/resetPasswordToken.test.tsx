@@ -3,6 +3,8 @@
 //   expired panel and sends no auth.previewReset.
 // - TP-5.25 (Q-3): the token is kept for the tab in sessionStorage["budmon.reset"] as { t, at }
 //   for under 30 min (as invitations are), and removed after a reset, a rejected link or expiry.
+// - TP-5.31 (A-121 G-1): the entry is also removed when the page has no usable token: a malformed
+//   fragment (even with a usable token stored) or a stored entry that isn't { t, at }.
 // The page is mounted under a memory router with the real API client; MSW records the previews.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
@@ -213,4 +215,45 @@ describe("TP-5.25: the reset token is kept for the tab (F-158, A-119 Q-3)", () =
     expect(await screen.findByLabelText("New password")).toBeTruthy();
     expect(previewed).toEqual([TOKEN]);
   });
+});
+
+// ---- TP-5.31 ----
+
+describe("TP-5.31: a malformed fragment or stored entry drops the stored token (F-158, A-121 G-1)", () => {
+  it("TP-5.31 (a): a usable stored token and #t=bmp_short → reset.invalid, 0 requests, the entry removed; a later mount with no fragment → reset.invalid, 0 requests", async () => {
+    previewsSucceed();
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({ t: TOKEN, at: NOW }));
+
+    const first = mountWith("#t=bmp_short");
+
+    expect(await screen.findByText(EXPIRED)).toBeTruthy();
+    expect(previewed).toEqual([]);
+    expect(sessionStorage.getItem(STORE_KEY)).toBeNull();
+    first.unmount();
+
+    mountWith("");
+
+    expect(await screen.findByText(EXPIRED)).toBeTruthy();
+    expect(previewed).toEqual([]);
+  });
+
+  it.each([
+    ["(b) the string 'nope' (not JSON)", "nope"],
+    [
+      "(c) { t: 'bmp_short', at: now } (a malformed token)",
+      JSON.stringify({ t: "bmp_short", at: NOW }),
+    ],
+  ])(
+    "TP-5.31 %s stored and no fragment → reset.invalid, 0 requests, the entry removed",
+    async (_name, raw) => {
+      previewsSucceed();
+      sessionStorage.setItem(STORE_KEY, raw);
+
+      mountWith("");
+
+      expect(await screen.findByText(EXPIRED)).toBeTruthy();
+      expect(previewed).toEqual([]);
+      expect(sessionStorage.getItem(STORE_KEY)).toBeNull();
+    },
+  );
 });

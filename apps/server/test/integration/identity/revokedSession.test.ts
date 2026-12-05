@@ -131,7 +131,7 @@ describe("TP-5.21: revoked sessions fail step-up (F-28, F-73, F-74, A-117)", () 
     expect(await emailJobs(api, "password_changed")).toEqual([]);
   }, 60_000);
 
-  it("TP-5.21 (c): me.addPassword waiting on the user row while its session is revoked and committed → 401 UNAUTHENTICATED; no password stored", async () => {
+  it("TP-5.21 (c): me.addPassword waiting on the user row while its session is revoked and committed → 401 UNAUTHENTICATED; no password stored; no password_added email", async () => {
     const { user, session } = await signedIn("google");
 
     const res = await raceWithRevocation(user.id, session, () =>
@@ -148,5 +148,6 @@ describe("TP-5.21: revoked sessions fail step-up (F-28, F-73, F-74, A-117)", () 
     expect(errorOf(res).code).toBe("UNAUTHENTICATED");
     expect(await credentialsRepo.getPasswordHash(h, user.id)).toBeNull();
     expect((await securityEvents(h, user.id)).map((e) => e.kind)).not.toContain("password_added");
+    expect(await emailJobs(api, "password_added")).toEqual([]);
   }, 60_000);
 });

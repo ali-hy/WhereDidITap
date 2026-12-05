@@ -13,6 +13,7 @@
 // - twoStepSection(page): F-164's labelled two-step section on Sign-in & security (S-4, A-100).
 // - enableTwoStep(page, opts): turns two-step on from Sign-in & security's Turn on (S-4).
 // - unconfirmSessions(request, email): §10.1's step-up test route (S-4).
+// - expectEmailInBdi(paragraph, email): an email in its own <bdi dir="ltr"> (S-5, A-121 B-1).
 import { createHmac, randomInt, randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator } from "@playwright/test";
 import { catalogText, expect, test as base, type Page } from "./fixtures.js";
@@ -109,6 +110,34 @@ export async function primaryCount(page: Page): Promise<number> {
       (els, fill) => els.filter((el) => getComputedStyle(el).backgroundColor === fill).length,
       accent,
     );
+}
+
+/** F-206's isolation marks, U+2068 and U+2069. */
+export const ISOLATE_MARK = /[\u2068\u2069]/;
+
+/**
+ * A-121 B-1: `paragraph` (one element) holds `email` as the whole text of exactly one
+ * `<bdi dir="ltr">`, with no U+2068 / U+2069 next to it (RLMs and spaces between are skipped).
+ */
+export async function expectEmailInBdi(paragraph: Locator, email: string): Promise<void> {
+  await expect(paragraph).toHaveCount(1);
+  const bdi = paragraph.locator('bdi[dir="ltr"]');
+  await expect(bdi).toHaveCount(1);
+  const around = await paragraph.evaluate((p) => {
+    const el = p.querySelector('bdi[dir="ltr"]');
+    if (el === null) return null;
+    const before = document.createRange();
+    before.setStart(p, 0);
+    before.setEndBefore(el);
+    const after = document.createRange();
+    after.setStartAfter(el);
+    after.setEnd(p, p.childNodes.length);
+    return { text: el.textContent, before: before.toString(), after: after.toString() };
+  });
+  if (around === null) throw new Error("no bdi");
+  expect(around.text).toBe(email);
+  expect(around.before).not.toMatch(/[\u2068\u2069][\u200f\s]*$/);
+  expect(around.after).not.toMatch(/^[\u200f\s]*[\u2068\u2069]/);
 }
 
 /**

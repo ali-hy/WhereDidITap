@@ -1,6 +1,6 @@
 // S-5 passwords in the browser (identity LLD §8.1, F-157, F-158, F-164's password section,
 // F-166's requestConfirmation; HLD J-8, J-17; A-113, A-115): TP-5.10, TP-5.11, TP-5.15, TP-5.19,
-// plus extra cases ending in "x". Add a password (J-18) is S-6's.
+// TP-5.22, TP-5.23, TP-5.25 (f), TP-5.28 to TP-5.30 (A-119, A-121), plus extra cases ending in "x". Add a password (J-18) is S-6's.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 //
 // - Reset emails come from the e2e stack's memory sender (GET /api/v1/__test/emails), filled by the
@@ -22,6 +22,10 @@ import {
   submitSignIn,
   createInvitation,
   enableTwoStep,
+  expectEmailInBdi,
+  ISOLATE_MARK,
+  openInvitation,
+  signOutFromMenu,
   test,
   toastWith,
   uniqueEmail,
@@ -854,6 +858,9 @@ test("TP-5.25 (f): open a valid link, reload, save → the form after the reload
 test.describe("TP-5.28: a reset link opened while signed in", () => {
   const signedInAs = (email: string) =>
     looseText(`You're signed in as ${email}. Sign out to use this reset link.`);
+  /** The notice's paragraph. */
+  const signedInNotice = (page: Page, email: string) =>
+    page.locator("main p").filter({ hasText: signedInAs(email) });
 
   /** Signs `email` in through the sign-in page and waits for the home. */
   async function signInThroughUi(page: Page, email: string): Promise<void> {
@@ -875,7 +882,7 @@ test.describe("TP-5.28: a reset link opened while signed in", () => {
     return previews;
   }
 
-  test("TP-5.28 (a), (b): signed in as A, B's link → 'You're signed in as <A>. Sign out to use this reset link.' and no preview; Sign out and continue → the form, then signed in as B", async ({
+  test("TP-5.28 (a), (b): signed in as A, B's link → 'You're signed in as <A>. Sign out to use this reset link.' (A's email alone in a <bdi dir=ltr>, no U+2068/U+2069) and no preview; Sign out and continue → the form with focus on its h1, then signed in as B", async ({
     page,
     request,
   }) => {
@@ -891,12 +898,20 @@ test.describe("TP-5.28: a reset link opened while signed in", () => {
     await expect(main.getByText(signedInAs(a.email))).toBeVisible();
     await expect(newPasswordField(main)).toHaveCount(0);
     expect(previews).toEqual([]);
+    // A-121 B-1: the email in its own LTR <bdi>, and no isolation marks left in the sentence.
+    const notice = signedInNotice(page, a.email);
+    await expectEmailInBdi(notice, a.email);
+    expect(await notice.textContent()).not.toMatch(ISOLATE_MARK);
 
     const previewed = page.waitForResponse(isPost("/api/v1/auth/password-reset/preview"));
     await main.getByRole("button", { name: catalogText("Sign out and continue") }).click();
 
     expect((await previewed).status()).toBe(200);
     await expect(newPasswordField(main)).toBeVisible();
+    // A-121 G-2: focus moves to the form's <h1> once the preview settles.
+    const h1 = page.locator("main h1");
+    await expect(h1).toHaveText(catalogText("Choose a new password"));
+    await expect(h1).toBeFocused();
     await newPasswordField(main).fill(NEW_PASSWORD);
     const done = page.waitForResponse(isPost("/api/v1/auth/password-reset/confirm"));
     await saveButton(page).click();
@@ -906,7 +921,7 @@ test.describe("TP-5.28: a reset link opened while signed in", () => {
     await expect(page.locator("main h1")).toHaveText(looseText(`Welcome, ${b.name}.`));
   });
 
-  test("TP-5.28 (c): signed in as A, A's own link → the same 'You're signed in as <A>…' and no preview", async ({
+  test("TP-5.28 (c): signed in as A, A's own link → the same 'You're signed in as <A>…' (email in a <bdi dir=ltr>) and no preview", async ({
     page,
     request,
   }) => {
@@ -919,11 +934,127 @@ test.describe("TP-5.28: a reset link opened while signed in", () => {
 
     const main = page.locator("main");
     await expect(main.getByText(signedInAs(a.email))).toBeVisible();
+    const notice = signedInNotice(page, a.email);
+    await expectEmailInBdi(notice, a.email);
+    expect(await notice.textContent()).not.toMatch(ISOLATE_MARK);
     await expect(
       main.getByRole("button", { name: catalogText("Sign out and continue") }),
     ).toBeVisible();
     await expect(newPasswordField(main)).toHaveCount(0);
     expect(previews).toEqual([]);
+  });
+});
+
+// TP-5.30 (A-119 D-5, A-121): a failed sign-out keeps the signed-in notice.
+test("TP-5.30: signed in as A, B's link, Sign out and continue with auth.signOut failing 500 → the platform's mutation text in the error summary; the notice and the button stay; no preview; A still signed in after a reload of /", async ({
+  page,
+  request,
+}) => {
+  const a = await createUser(request, { name: "Reset Sign Out Fails" });
+  const b = await createUser(request, { name: "Reset Sign Out Other" });
+  await submitSignIn(page, a.email);
+  await expect(page).toHaveURL((u) => u.pathname === "/");
+  const token = await requestResetToken(request, b.email);
+  await page.route("**/api/v1/auth/sign-out", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        defined: false,
+        code: "INTERNAL",
+        status: 500,
+        message: "Internal error",
+      }),
+    }),
+  );
+  const previews: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/v1/auth/password-reset/preview") previews.push(r.url());
+  });
+  await page.goto(`/reset-password#t=${token}`);
+  const main = page.locator("main");
+  const notice = main.getByText(
+    looseText(`You're signed in as ${a.email}. Sign out to use this reset link.`),
+  );
+  await expect(notice).toBeVisible();
+  const signOut = main.getByRole("button", { name: catalogText("Sign out and continue") });
+  const failed = page.waitForResponse(isPost("/api/v1/auth/sign-out"));
+
+  await signOut.click();
+
+  expect((await failed).status()).toBe(500);
+  // F-174 → P-F-203: a 500 on a mutation, outcome not stated.
+  await expect(main.getByRole("alert")).toHaveText(
+    looseText("We couldn't confirm this was saved. Check before trying again."),
+  );
+  await expect(notice).toBeVisible();
+  await expect(signOut).toBeVisible();
+  await expect(newPasswordField(main)).toHaveCount(0);
+  expect(previews).toEqual([]);
+
+  await page.unroute("**/api/v1/auth/sign-out");
+  await page.goto("/");
+  await expect(page.locator("main h1")).toHaveText(looseText(`Welcome, ${a.name}.`));
+  expect(previews).toEqual([]);
+});
+
+// TP-5.29 (A-119 Q-1, A-121): the invite and two-step links to /sign-in are client-side.
+test.describe("TP-5.29: invite and two-step links to /sign-in navigate without a page load and focus its h1", () => {
+  test("TP-5.29 (a): an expired invitation's Sign in → /sign-in, focus on the h1 'Sign in', announced; no document load", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail(), state: "expired" });
+    await page.goto(`/invite#t=${token}`);
+    const main = page.locator("main");
+    await expect(main.locator("h1")).toHaveText(catalogText("This invitation can't be used"));
+    await markDocument(page);
+
+    await main.getByRole("link", { name: catalogText("Sign in") }).press("Enter");
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expectFocusedHeading(page, "Sign in");
+    expect(await marker(page)).toBe(1);
+  });
+
+  test("TP-5.29 (b): join's 'Already have an account? Sign in' → /sign-in, focus on the h1 'Sign in', announced; no document load", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    await openInvitation(page, token);
+    await markDocument(page);
+
+    await page
+      .locator("main")
+      .getByRole("link", { name: catalogText("Already have an account? Sign in") })
+      .press("Enter");
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expectFocusedHeading(page, "Sign in");
+    expect(await marker(page)).toBe(1);
+  });
+
+  test("TP-5.29 (c): on /sign-in/two-step after the password step, Back to sign in → /sign-in, focus on the h1 'Sign in', announced; no document load", async ({
+    page,
+    request,
+  }) => {
+    const { email } = await twoStepUser(page, request, "Back Link Person");
+    await signOutFromMenu(page);
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await submitSignIn(page, email);
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in/two-step");
+    await expect(page.locator("main h1")).toHaveText(catalogText("Two-step verification"));
+    await markDocument(page);
+
+    await page
+      .locator("main")
+      .getByRole("link", { name: catalogText("Back to sign in") })
+      .press("Enter");
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expectFocusedHeading(page, "Sign in");
+    expect(await marker(page)).toBe(1);
   });
 });
 
