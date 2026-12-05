@@ -20,6 +20,7 @@ function job(name, retryLimit = 0) {
     retryBackoff: false,
     expireInSeconds: 900,
     policy: "standard",
+    batchSize: 1,
   };
 }
 

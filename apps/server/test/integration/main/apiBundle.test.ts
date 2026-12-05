@@ -70,9 +70,11 @@ function portAcceptsConnections(port: number): Promise<boolean> {
 }
 
 beforeAll(() => {
-  const build = spawnSync("pnpm", ["--filter", "@budmon/server", "build"], {
+  // Through a shell, so Windows finds pnpm's .cmd shim.
+  const build = spawnSync("pnpm --filter @budmon/server build", {
     cwd: REPO_ROOT,
     encoding: "utf8",
+    shell: true,
   });
   if (build.status !== 0) {
     throw new Error(`pnpm --filter @budmon/server build failed:\n${build.stdout}${build.stderr}`);
