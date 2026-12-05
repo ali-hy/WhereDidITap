@@ -902,9 +902,8 @@ test.describe("TP-5.28: a reset link opened while signed in", () => {
     await saveButton(page).click();
     expect((await done).status()).toBe(200);
     await expect(page).toHaveURL((u) => u.pathname === "/");
-    const me = await page.request.get("/api/v1/me", { headers: WEB_CLIENT });
-    expect(me.status()).toBe(200);
-    expect(((await me.json()) as { email: string }).email).toBe(b.email);
+    // The home greets the signed-in user by name.
+    await expect(page.locator("main h1")).toHaveText(looseText(`Welcome, ${b.name}.`));
   });
 
   test("TP-5.28 (c): signed in as A, A's own link → the same 'You're signed in as <A>…' and no preview", async ({
