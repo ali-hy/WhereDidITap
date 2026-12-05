@@ -2,7 +2,7 @@
 module: identity
 doc: hld
 status: approved # draft | in-review | approved
-version: 0.13
+version: 0.14
 author: planner
 approved_by: main conversation on the owner's behalf (delegation 2026-10-07, "auto approve the hlds as well just keep going"); the owner reviewed and confirmed every flagged decision on 2026-11-14; plan re-review passed 2026-11-14
 approved_on: 2026-11-14
@@ -32,6 +32,7 @@ Sources: [spec summary](../../product/spec-summary.md) v0.11 (`fc5081b`) §4.1 (
 | 0.11    | 2026-11-15 | Amended during implementation of identity: LLD A-23 and A-24, from the owner's UX guide (`docs/design/ux-guidelines.md` v0.1, decisions UX-D1 to UX-D14 of 2026-11-15). Approval stands. **Product name (A-23; UX-D10, UX-D11, UX-D13):** the product is "Where did I tap?". Screens don't name it; emails and the browser tab title do. §4.9 is rewritten and gains a name rule; where a journey, screen table or wireframe written before v0.11 shows "Budmon" as on-screen text, §4.9 and LLD §8.1 win. Prose that calls the product Budmon stays until the separate rename pass (guide §17). **Theme setting (A-24; UX-D4, UX-D5):** D-17 gains `theme` (System, Light, Dark; default System), stored on `users` and cached on each device; §3.1, J-9, S-9, §4.5 and §4.9 updated. **A-9** now points at the guide for the visual style. |
 | 0.12    | 2026-11-15 | Amended during implementation of identity: LLD A-26, the owner's answer to A-23. The brand is **wDit**; §4.9's name rule is simplified (screens don't name it; emails, the tab title and the privacy notice do) and the email subjects return to their earlier wording with "wDit". Approval stands. |
 | 0.13    | 2026-11-17 | Doc correction during implementation of identity (LLD A-91): J-3 and J-14 say "This account has been closed.", the catalog's text, since screens don't name the product (UX-D13, A-23). No decision changes. Approval stands. |
+| 0.14    | 2026-12-05 | Amended during implementation of identity: LLD A-119 (S-5 QA), each item confirmed by the owner 2026-12-05. D-5: a whitespace-only password is refused as too common. D-11 and J-8: `/reset-password` keeps its token for the browser tab for up to 30 minutes, so a reload or Back/Forward still works; a signed-in visitor is asked to sign out first. §4.9: wrong recovery code and step-up wrong-password texts, and the signed-in reset text. Approval stands. |
 
 ## 1. Context and requirements
 
@@ -276,7 +277,7 @@ erDiagram
 3. The email: "Reset your Budmon password" with **Choose a new password**; for Google-only users, "Set a password for Budmon" (D-13).
 4. The link opens `/reset-password#t=<token>` → **Choose a new password**: New password, **Save password**; if two-step is on, also "Code from your authenticator app" (or a recovery code).
 5. Success: signed in on this device, toast "Password changed. You've been signed out everywhere else.", email "Your Budmon password was changed". Any other reset links still outstanding stop working (D-13).
-- *Goes wrong:* expired or used link: "This link has expired. Request a new one." with **Request new link**; wrong second factor: J-5's messages, and after 5 wrong codes the link stops working ("Too many wrong codes. Request a new link."); closed account: the email is never sent (the page still says "If … has an account"); rate limit: the platform's J-3.
+- *Goes wrong:* expired or used link: "This link has expired. Request a new one." with **Request new link**; wrong second factor: J-5's messages, and after 5 wrong codes the link stops working ("Too many wrong codes. Request a new link."); closed account: the email is never sent (the page still says "If … has an account"); rate limit: the platform's J-3; already signed in (any account): before the form, "You're signed in as {email}. Sign out to use this reset link." with **Sign out and continue** (LLD A-119); a reload or Back/Forward within 30 minutes keeps the link (D-11).
 
 **J-9 Editing profile and preferences (US-6).** Settings → **Profile & preferences**: Name, Email (read-only, with "Contact the administrator to change your email." A-1), Base currency, Time zone, Language, Appearance (System, Light, Dark; D-17). Each change is saved with **Save changes** (one form); toast "Saved." Changing the base currency asks first: "Change base currency to {code}? Totals and budgets will be shown in {code}. Your accounts keep their own currencies." Changing the time zone shows inline, before saving: "Dates of existing transactions won't change. 'Today' will follow {zone}." Changing the language or the appearance updates the interface immediately after saving, without a reload.
 - *Goes wrong:* validation (empty name, unknown zone) inline; server error: platform J-1.
@@ -616,6 +617,7 @@ Remembered choices: last signed-in email per device; the last used sign-in metho
 | Invitation landing (S-5) title / line | "You've been invited" / "{Inviter} invited {email} to join." |
 | First-run home | "Welcome, {name}." / "Add your first account to start." |
 | Wrong credentials (`INVALID_CREDENTIALS`) | "Email or password is incorrect." |
+| Wrong password in Confirm it's you (`INVALID_CREDENTIALS` at step-up; LLD A-119) | "That password is incorrect. Try again." |
 | Closed account (`ACCOUNT_CLOSED`) | "This account has been closed." |
 | Google verified email, no match (`GOOGLE_ACCOUNT_UNKNOWN`) | "There's no account for {email}. You need an invitation: ask someone who already has an account to invite you." |
 | Google email unverified, matching or not (`GOOGLE_EMAIL_UNVERIFIED`) | "Google hasn't confirmed this email address. Sign in with your password, or use your invitation." |
@@ -629,6 +631,7 @@ Remembered choices: last signed-in email per device; the last used sign-in metho
 | Google cancelled | "Google sign-in was cancelled." |
 | Two-step prompt | "Enter the 6-digit code from your authenticator app." |
 | Wrong code (`TWO_STEP_CODE_INVALID`) | "That code didn't work. Check your app and try again." |
+| Wrong recovery code (`TWO_STEP_CODE_INVALID` for a recovery code; LLD A-119) | "That recovery code didn't work. Check it, or try another one." |
 | Two-step attempts / timeout (`TWO_STEP_CHALLENGE_EXPIRED`) | "Too many attempts. Sign in again." / "This sign-in timed out. Sign in again." |
 | Recovery code used | "You used a recovery code. {n, plural, one {# code left} other {# codes left}}." |
 | Session ended | "Your session ended. Sign in again." |
@@ -636,6 +639,7 @@ Remembered choices: last signed-in email per device; the last used sign-in metho
 | Password rule | "At least 12 characters." / "This password is too common. Try a longer phrase." (`PASSWORD_TOO_WEAK`) |
 | Reset sent | "If {email} has an account, we've sent a link to reset the password. It expires in 30 minutes." |
 | Reset link bad (`RESET_LINK_INVALID`) / too many codes | "This link has expired. Request a new one." / "Too many wrong codes. Request a new link." |
+| Reset link opened while signed in (LLD A-119) | "You're signed in as {email}. Sign out to use this reset link." Button "Sign out and continue" |
 | Second-factor limit (`RATE_LIMITED` on the per-user limiter) | Platform J-3 wording. |
 | Unsaved recovery codes banner | "You may not have saved your recovery codes." Button "Create new codes" |
 | Android invitation link | "This isn't an invitation link. Copy the whole link from the email." / "This link is for a different server." |
@@ -1046,7 +1050,7 @@ sequenceDiagram
 - **Options considered:** parameters: the platform's `hashSecret` (m = 19 MiB, t = 2, p = 1, OWASP's baseline); stronger (m = 64 MiB, t = 3). Policy: composition rules; length plus a common-password list (NIST SP 800-63B); a breached-password API (HIBP). Pepper: none; an HMAC pepper in the API secret file.
 - **Decision:**
   - Hashing: the platform's `hashSecret`/`verifySecret` as they are. Parameters are read from each PHC string, and a successful sign-in rehashes when the platform's parameters change. Concurrent hashes per process are capped (§7.6). Unknown emails get a dummy verification for equal timing.
-  - Policy: passwords are 12 to 128 characters (Unicode, NFC-normalised, any characters, no composition rules); not in a bundled list of the 100,000 most common passwords; and, when the email's local part has at least 4 characters, not containing it (case-insensitive).
+  - Policy: passwords are 12 to 128 characters (Unicode, NFC-normalised, any characters, no composition rules); not in a bundled list of the 100,000 most common passwords; and, when the email's local part has at least 4 characters, not containing it (case-insensitive). A password made only of whitespace is refused as too common (LLD A-119, the owner 2026-12-05).
   - No pepper.
 - **Rationale:**
   - OWASP's baseline is adequate with rate limits and optional two-step. Heavier parameters cost memory on a laptop and a small server, and the PHC-based rehash makes raising them later a configuration change.
@@ -1139,7 +1143,7 @@ sequenceDiagram
 
 ### D-11: Tokens in emailed links go in the URL fragment
 - **Options considered:** query parameter; path segment; fragment.
-- **Decision:** `…/invite#t=<token>`, `…/reset-password#t=<token>`, `…/auth/google#h=<hand-off>`. The SPA reads the fragment, replaces the history entry without it, and sends the token in a `POST` body.
+- **Decision:** `…/invite#t=<token>`, `…/reset-password#t=<token>`, `…/auth/google#h=<hand-off>`. The SPA reads the fragment, replaces the history entry without it, and sends the token in a `POST` body. `/invite` and `/reset-password` keep the token in the tab's `sessionStorage` (at most 30 minutes; the reset page clears it after a reset or a rejected link), so a reload or Back/Forward still works; it never returns to the URL (LLD A-119, the owner 2026-12-05).
 - **Rationale:** fragments are never sent to the server, so they can't land in Caddy's or Tailscale's logs, proxies or analytics, which is P-D-24's "no sensitive values in URLs" applied to links Budmon can't avoid. Cost: the link needs JavaScript, which the SPA requires anyway.
 
 ### D-12: Email through an SMTP adapter in worker-general; Mailpit on the laptop in stage 0; a transactional provider over SMTP from stage 1
