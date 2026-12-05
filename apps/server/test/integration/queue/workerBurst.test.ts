@@ -200,6 +200,8 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
     expect((await stateOf(third ?? "")).state).toBe("completed");
     // A-551: pg-boss counts the retry when it claims the job again, so 0 until then.
     expect(await stateOf(second ?? "")).toEqual({ state: "retry", retryCount: 0 });
-    expect(finishedOn(TEST_JOBS.burst.name, ns).map((f) => f.n)).toEqual([201, 203]);
+    // Enqueued in one transaction, so created_on ties and A-551's id tie-break is random: no order check.
+    const done = finishedOn(TEST_JOBS.burst.name, ns).map((f) => f.n);
+    expect(done.sort((a, b) => a - b)).toEqual([201, 203]);
   }, 60_000);
 });
