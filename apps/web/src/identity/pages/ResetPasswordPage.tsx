@@ -15,6 +15,7 @@ import { showToast } from "../../ui/Toaster.js";
 import { TwoStepForm, type TwoStepResult, type TwoStepValue } from "../components/TwoStepForm.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
+import { SLOT, splitAtSlot } from "../slotText.js";
 import { newPasswordProblem, weakPasswordMessage } from "../passwordRules.js";
 import { readFragmentToken } from "../session/fragment.js";
 import { useSession } from "../session/SessionProvider.js";
@@ -158,11 +159,13 @@ export function ResetPasswordPage(): JSX.Element {
     focusPending = false;
   };
 
+  const signedInParts = (): [string, string] =>
+    splitAtSlot(t(m.resetSignedInAsOther, { email: SLOT }));
+
   /** Sends the new password (and the code); a string result is shown on the code field. */
   const save = async (factor: TwoStepValue): Promise<TwoStepResult> => {
     setSummary([]);
     if (busy() || token === null) return;
-    focusPending = true;
     const found = newPasswordProblem(password());
     if (found !== undefined) {
       setError(t(found));
@@ -171,6 +174,7 @@ export function ResetPasswordPage(): JSX.Element {
     }
     setError(undefined);
     if (factor.code !== undefined && gate.blockedFor() > 0) return;
+    focusPending = true;
     setBusy(true);
     try {
       const result = await api.auth.resetPassword({
@@ -286,7 +290,9 @@ export function ResetPasswordPage(): JSX.Element {
           </h1>
           <FormErrorSummary messages={summary()} />
           <p class="text-fg [overflow-wrap:anywhere]">
-            {t(m.resetSignedInAsOther, { email: session.me()?.email ?? "" })}
+            {signedInParts()[0]}
+            <bdi dir="ltr">{session.me()?.email ?? ""}</bdi>
+            {signedInParts()[1]}
           </p>
           <div data-button-row>
             <Button variant="primary" fullWidth onClick={() => void signOutAndContinue()}>

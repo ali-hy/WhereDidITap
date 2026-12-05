@@ -128,21 +128,21 @@ class ConfirmationCoordinator
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    showError(e)
+                    showError(e, next.recoveryCode != null)
                 } finally {
                     mutableForm.value = mutableForm.value.copy(busy = false)
                 }
             }
         }
 
-        private fun showError(e: Exception) {
+        private fun showError(e: Exception, recovery: Boolean) {
             val error = (e as? ApiException)?.error ?: ApiError.Unknown
             val key = (error as? ApiError.Defined)?.key
             mutableForm.value =
                 when {
                     key == "INVALID_CREDENTIALS" -> mutableForm.value.copy(error = R.string.confirm_password_wrong)
                     key == "TWO_STEP_CODE_INVALID" -> {
-                        val wrong = if (mutableForm.value.useRecovery) R.string.twostep_recovery_wrong else R.string.twostep_code_wrong
+                        val wrong = if (recovery) R.string.twostep_recovery_wrong else R.string.twostep_code_wrong
                         mutableForm.value.copy(error = wrong, value = "")
                     }
                     else -> mutableForm.value.copy(formError = IdentityErrorMessages.forError(error, Operation.Read))

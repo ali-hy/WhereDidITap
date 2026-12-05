@@ -34,6 +34,7 @@ import {
 } from "../defaults.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
+import { SLOT, splitAtSlot } from "../slotText.js";
 import { readFragmentToken } from "../session/fragment.js";
 import { useSession } from "../session/SessionProvider.js";
 
@@ -141,6 +142,17 @@ function problemOf(e: unknown): Problem {
     default:
       return { kind: "failed", error };
   }
+}
+
+/** A translated sentence with the email in an LTR `<bdi>` between its two parts. */
+function EmailSentence(props: { parts: [string, string]; email: string }): JSX.Element {
+  return (
+    <>
+      {props.parts[0]}
+      <bdi dir="ltr">{props.email}</bdi>
+      {props.parts[1]}
+    </>
+  );
 }
 
 export function InvitePage(): JSX.Element {
@@ -318,7 +330,10 @@ export function InvitePage(): JSX.Element {
             {t(m.inviteTitle)}
           </h1>
           <p class="mt-3 text-fg [overflow-wrap:anywhere]">
-            {t(m.inviteSignedInAsOther, { email: session.me()?.email ?? "" })}
+            <EmailSentence
+              parts={splitAtSlot(t(m.inviteSignedInAsOther, { email: SLOT }))}
+              email={session.me()?.email ?? ""}
+            />
           </p>
           <div class="mt-6" data-button-row>
             <Button variant="primary" fullWidth onClick={() => void signOutAndContinue()}>
@@ -334,11 +349,16 @@ export function InvitePage(): JSX.Element {
             {(p) => (
               <>
                 <p class="mt-3 text-fg [overflow-wrap:anywhere]">
-                  {p().origin === "bootstrap"
-                    ? t(m.inviteFromOwner, { email: p().email })
-                    : inviterName() === ""
-                      ? t(m.inviteForEmail, { email: p().email })
-                      : t(m.inviteFrom, { inviter: inviterName(), email: p().email })}
+                  <EmailSentence
+                    parts={splitAtSlot(
+                      p().origin === "bootstrap"
+                        ? t(m.inviteFromOwner, { email: SLOT })
+                        : inviterName() === ""
+                          ? t(m.inviteForEmail, { email: SLOT })
+                          : t(m.inviteFrom, { inviter: inviterName(), email: SLOT }),
+                    )}
+                    email={p().email}
+                  />
                 </p>
                 <p class="mt-2 text-fg-muted">
                   {t(m.inviteExpires, { date: date(p().expiresAt) })}
