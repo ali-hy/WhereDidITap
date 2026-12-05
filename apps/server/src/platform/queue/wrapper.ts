@@ -86,7 +86,8 @@ export function wrapHandler<P>(
       };
       // A-552: an aborted job (stop, expiry or lost claim) isn't run.
       if (job.signal?.aborted === true) {
-        deps.logger.info("job_skipped", { jobName: def.name, jobId: job.id, attempt });
+        record("failed");
+        deps.logger.info("job_skipped", { jobName: def.name, attempt });
         const output = new JobFailure("aborted");
         output.stack = "JobFailure: aborted";
         results.push({ id: job.id, status: "failed", output });
@@ -128,7 +129,11 @@ export function wrapHandler<P>(
           try {
             await deps.settle({ id: job.id, retryCount: job.retryCount });
           } catch (settleErr) {
-            deps.logger.warn("job_settle_failed", { jobName: def.name, jobId: job.id }, settleErr);
+            deps.logger.warn("job_settle_failed", {
+              jobName: def.name,
+              attempt,
+              errorClass: sanitizeError(settleErr).class,
+            });
           }
         }
       } catch (err) {
