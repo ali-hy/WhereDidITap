@@ -105,6 +105,7 @@ describe("TP-6.2: createJobRegistry (F-71)", () => {
       retryBackoff: true,
       expireInSeconds: 900,
       policy: "standard" as const,
+      batchSize: 1,
     };
 
     expect(() => createJobRegistry([dead])).toThrow(TypeError);

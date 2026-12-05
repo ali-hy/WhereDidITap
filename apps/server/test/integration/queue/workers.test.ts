@@ -442,6 +442,7 @@ describe("TP-6.9: start-up checks and schedules (F-78)", () => {
     retryBackoff: false,
     expireInSeconds: 900,
     policy: "standard",
+    batchSize: 1,
     cron: "0 3 * * *",
   };
 
