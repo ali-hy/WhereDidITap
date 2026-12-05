@@ -1,6 +1,6 @@
 // Identity's container wiring (identity LLD F-34, §1.1, A-26 c). TP-0.32's container (U) and server
 // (I) halves with S-0's expectations (S-3 adds the identity.purge handler, S-4 the two TOTP sealed
-// columns), and TP-0.37 (the subscriber check), plus extra cases TP-0.32x.
+// columns, S-6 F-88's callback route and IdentityDeps.google), and TP-0.37 (the subscriber check), plus extra cases TP-0.32x.
 // The static half of TP-0.32 is in test/unit/identity/wiring.test.ts.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { afterAll, describe, expect, it } from "vitest";
@@ -12,7 +12,9 @@ import { defineJob } from "../../../src/platform/queue/jobs.js";
 import { createJobRegistry } from "../../../src/platform/queue/registry.js";
 import type { ErasureHandler } from "../../../src/platform/container.js";
 import { assertIdentitySubscribersRegistered } from "../../../src/identity/identityModule.js";
+import type { GoogleOidc } from "../../../src/identity/googleOidc.js";
 import { buildApiContainer, injectJson } from "../../support/api.js";
+import { googleFixture } from "../../support/identityGoogle.js";
 import { buildWorkerContainer } from "../../support/worker.js";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -67,11 +69,27 @@ describe("TP-0.32: the containers with identity (S-0)", () => {
     expect(c.authHook).toBe(hook);
   });
 
-  it("TP-0.32: moduleRoutes is [] by default, [r] with the override", async () => {
+  it("TP-0.32 (S-6): moduleRoutes is identity's one route (F-88's callback) by default, [r, that route] with the override", async () => {
     const r = () => undefined;
 
-    expect((await api()).moduleRoutes).toEqual([]);
-    expect((await api({ moduleRoutes: [r] })).moduleRoutes).toEqual([r]);
+    const plain = await api();
+    const withOverride = await api({ moduleRoutes: [r] });
+
+    expect(plain.identity.routes).toHaveLength(1);
+    expect(plain.moduleRoutes).toEqual([...plain.identity.routes]);
+    expect(withOverride.moduleRoutes).toHaveLength(2);
+    expect(withOverride.moduleRoutes[0]).toBe(r);
+    expect(withOverride.moduleRoutes[1]).toBe(withOverride.identity.routes[0]);
+  });
+
+  it("TP-0.32x (S-6): the default container's server answers GET /api/v1/auth/google/callback (F-88) with a 303", async () => {
+    const c = await api();
+    const app = await createApiServer(c);
+    cleanups.push(() => app.close());
+
+    const res = await app.inject({ method: "GET", url: "/api/v1/auth/google/callback" });
+
+    expect(res.statusCode).toBe(303);
   });
 
   it("TP-0.32 (S-4): sealedColumns.all() is the two two_step_credentials columns (provider api, purpose totp, id column user_id)", async () => {
@@ -138,9 +156,52 @@ describe("TP-0.32x: identityOverrides reach the module", () => {
 
     const res = await injectJson(app, "GET", "/api/v1/__test/ping");
 
-    expect(c.moduleRoutes).toHaveLength(1);
+    // S-6: F-88's callback route, then the test routes.
+    expect(c.moduleRoutes).toHaveLength(2);
     expect(res.status).toBe(200);
     expect(res.json()).toEqual({ ok: true });
+  });
+
+  it("TP-0.32x (S-6): without googleSignIn configured, IdentityDeps.google is null", async () => {
+    const c = await api();
+
+    expect(c.identity.deps.google).toBeNull();
+  });
+
+  it("TP-0.32x (S-6): with googleSignIn configured and no override, IdentityDeps.google is a GoogleOidc", async () => {
+    const built = await buildApiContainer({}, {}, googleFixture());
+    cleanups.push(() => built.close());
+
+    const google = built.container.identity.deps.google;
+
+    expect(google).not.toBeNull();
+    expect(typeof google?.authorizationUrl).toBe("function");
+    expect(typeof google?.exchangeCode).toBe("function");
+    expect(typeof google?.verifyIdToken).toBe("function");
+  });
+
+  it("TP-0.32x (S-6): identityOverrides.google wins, null included", async () => {
+    const fake = {
+      authorizationUrl: () => new URL("https://example.invalid"),
+      exchangeCode: () => Promise.resolve({ idToken: "t" }),
+      verifyIdToken: () => Promise.reject(new Error("unused")),
+    } as unknown as GoogleOidc;
+
+    const given = await buildApiContainer(
+      { identityOverrides: { google: fake } },
+      {},
+      googleFixture(),
+    );
+    cleanups.push(() => given.close());
+    const off = await buildApiContainer(
+      { identityOverrides: { google: null } },
+      {},
+      googleFixture(),
+    );
+    cleanups.push(() => off.close());
+
+    expect(given.container.identity.deps.google).toBe(fake);
+    expect(off.container.identity.deps.google).toBeNull();
   });
 });
 

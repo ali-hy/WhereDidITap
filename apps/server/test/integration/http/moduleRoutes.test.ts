@@ -32,13 +32,14 @@ describe("TP-4.22 (a): the default container and router", () => {
     });
   });
 
-  // A-511 (4): with identity wired (S-0), authHook is the module's; moduleRoutes stays [] until
-  // identity's S-6 adds the Google callback route.
-  it("TP-4.22 (a): the container's moduleRoutes is [] and its authHook is the wired module's, not noAuthHook", async () => {
+  // A-511 (4): with identity wired (S-0), authHook is the module's; from identity's S-6,
+  // moduleRoutes holds exactly the wired modules' routes: one, identity's Google callback (F-88).
+  it("TP-4.22 (a): the container's moduleRoutes is identity's one route and its authHook is the wired module's, not noAuthHook", async () => {
     const built = await buildApiContainer();
     cleanups.push(() => built.close());
 
-    expect(built.container.moduleRoutes).toEqual([]);
+    expect(built.container.moduleRoutes).toHaveLength(1);
+    expect(built.container.moduleRoutes).toEqual([...built.container.identity.routes]);
     expect(built.container.authHook).not.toBe(noAuthHook);
     expect(built.container.authHook).toBe(built.container.identity.authHook);
   });

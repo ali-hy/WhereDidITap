@@ -1,4 +1,4 @@
-// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-5's expectations, plus
+// Identity's contract (identity LLD F-35, §5.1, §6). TP-0.25 with S-6's expectations, plus
 // extra cases TP-0.25x (the shared schemas) and TP-0.42x (the error map).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { readFileSync } from "node:fs";
@@ -43,7 +43,7 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
     expect(await emitOpenapi()).toBe(readFileSync(path.join(PACKAGE_DIR, "openapi.json"), "utf8"));
   });
 
-  it("TP-0.25 (S-5): the document has S-1's, S-3's, S-4's and S-5's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
+  it("TP-0.25 (S-6): the document has S-1's, S-3's, S-4's, S-5's and S-6's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
     const document = JSON.parse(await emitOpenapi()) as {
       paths: Record<string, Record<string, { operationId?: string }>>;
       info: { version: string };
@@ -88,6 +88,16 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
         "POST /auth/password-reset/confirm auth.resetPassword",
         "POST /me/password/change me.changePassword",
         "POST /me/password/add me.addPassword",
+        // S-6
+        "POST /auth/google/start auth.googleStart",
+        "POST /auth/google/complete auth.googleComplete",
+        "POST /auth/google/nonce auth.googleNonce",
+        "POST /auth/google/android auth.googleAndroid",
+        "POST /me/google/start me.googleStart",
+        "POST /me/google/complete me.googleComplete",
+        "POST /me/google/nonce me.googleNonce",
+        "POST /me/google/android me.googleAndroid",
+        "POST /me/google/disconnect me.disconnectGoogle",
       ].sort(),
     );
     expect(API_MINOR).toBe(1);
@@ -135,7 +145,7 @@ describe("TP-1.44: invitations.accept's documented errors (A-46)", () => {
   });
 });
 
-describe("TP-0.25x (S-3 to S-5): S-3's, S-4's and S-5's procedures document the identity errors they throw (F-35; platform errors are on every route)", () => {
+describe("TP-0.25x (S-3 to S-6): S-3's to S-6's procedures document the identity errors they throw (F-35; platform errors are on every route)", () => {
   /** Every error code a route's responses mention. */
   function documentedCodes(route: string, method: string): Set<string> {
     const document = JSON.parse(readFileSync(path.join(PACKAGE_DIR, "openapi.json"), "utf8")) as {
@@ -209,6 +219,86 @@ describe("TP-0.25x (S-3 to S-5): S-3's, S-4's and S-5's procedures document the 
       "post",
       ["CONFIRMATION_REQUIRED", "PASSWORD_ALREADY_SET", "PASSWORD_TOO_WEAK"],
     ],
+    // S-6 (§5.2's Google rows and §5.3; F-81 to F-87)
+    [
+      "/auth/google/start",
+      "post",
+      [
+        "GOOGLE_UNAVAILABLE",
+        "GOOGLE_SIGNIN_FAILED",
+        "INVITATION_INVALID",
+        "INVITATION_EXPIRED",
+        "INVITATION_REVOKED",
+        "INVITATION_USED",
+      ],
+    ],
+    [
+      "/auth/google/complete",
+      "post",
+      [
+        "GOOGLE_UNAVAILABLE",
+        "GOOGLE_SIGNIN_FAILED",
+        "GOOGLE_EMAIL_UNVERIFIED",
+        "GOOGLE_ACCOUNT_UNKNOWN",
+        "GOOGLE_ACCOUNT_IN_USE",
+        "GOOGLE_OTHER_ACCOUNT_LINKED",
+        "GOOGLE_ACCOUNT_NOT_ALLOWED",
+        "ACCOUNT_CLOSED",
+      ],
+    ],
+    ["/auth/google/nonce", "post", ["GOOGLE_UNAVAILABLE"]],
+    [
+      "/auth/google/android",
+      "post",
+      [
+        "GOOGLE_UNAVAILABLE",
+        "GOOGLE_SIGNIN_FAILED",
+        "GOOGLE_EMAIL_UNVERIFIED",
+        "GOOGLE_ACCOUNT_UNKNOWN",
+        "GOOGLE_ACCOUNT_IN_USE",
+        "GOOGLE_OTHER_ACCOUNT_LINKED",
+        "GOOGLE_ACCOUNT_NOT_ALLOWED",
+        "ACCOUNT_CLOSED",
+        "INVITATION_INVALID",
+        "INVITATION_EXPIRED",
+        "INVITATION_REVOKED",
+        "INVITATION_USED",
+      ],
+    ],
+    [
+      "/me/google/start",
+      "post",
+      [
+        "GOOGLE_UNAVAILABLE",
+        "GOOGLE_SIGNIN_FAILED",
+        "GOOGLE_ACCOUNT_MISMATCH",
+        "CONFIRMATION_REQUIRED",
+      ],
+    ],
+    [
+      "/me/google/complete",
+      "post",
+      [
+        "GOOGLE_SIGNIN_FAILED",
+        "GOOGLE_ACCOUNT_IN_USE",
+        "GOOGLE_OTHER_ACCOUNT_LINKED",
+        "GOOGLE_ACCOUNT_NOT_ALLOWED",
+        "GOOGLE_ACCOUNT_MISMATCH",
+      ],
+    ],
+    ["/me/google/nonce", "post", ["GOOGLE_UNAVAILABLE", "CONFIRMATION_REQUIRED"]],
+    [
+      "/me/google/android",
+      "post",
+      [
+        "GOOGLE_SIGNIN_FAILED",
+        "GOOGLE_ACCOUNT_IN_USE",
+        "GOOGLE_OTHER_ACCOUNT_LINKED",
+        "GOOGLE_ACCOUNT_NOT_ALLOWED",
+        "GOOGLE_ACCOUNT_MISMATCH",
+      ],
+    ],
+    ["/me/google/disconnect", "post", ["CONFIRMATION_REQUIRED", "PASSWORD_REQUIRED"]],
   ])("TP-0.25x: %s (%s) documents %j", (route, method, expected) => {
     const codes = documentedCodes(route, method);
 

@@ -1,5 +1,5 @@
 // Identity's wiring into the platform's composition points (identity LLD §1.1, A-26, A-202). TP-0.32's
-// static (U) half with S-5's expectations; the container half is in
+// static (U) half with S-6's expectations; the container half is in
 // test/integration/identity/wiring.test.ts.
 import { contract } from "@budmon/contract";
 import { describe, expect, it } from "vitest";
@@ -22,13 +22,13 @@ const PLATFORM_TABLES = [
   "rate_limit_counters",
 ];
 
-describe("TP-0.32 (U): the wiring points, as of S-5", () => {
+describe("TP-0.32 (U): the wiring points, as of S-6", () => {
   it("TP-0.32 (S-1): appRouter and the contract have meta plus identity's auth, me and invitations", () => {
     expect(Object.keys(appRouter).sort()).toEqual(["auth", "invitations", "me", "meta"]);
     expect(Object.keys(contract).sort()).toEqual(["auth", "invitations", "me", "meta"]);
   });
 
-  it("TP-0.32 (S-5): identityRouter has S-1's, S-3's, S-4's and S-5's procedures", () => {
+  it("TP-0.32 (S-6): identityRouter has S-1's, S-3's, S-4's, S-5's and S-6's procedures", () => {
     const procedures = Object.entries(identityRouter as Record<string, object>)
       .flatMap(([group, router]) => Object.keys(router).map((name) => `${group}.${name}`))
       .sort();
@@ -63,11 +63,21 @@ describe("TP-0.32 (U): the wiring points, as of S-5", () => {
         "auth.resetPassword",
         "me.addPassword",
         "me.changePassword",
+        // S-6
+        "auth.googleStart",
+        "auth.googleComplete",
+        "auth.googleNonce",
+        "auth.googleAndroid",
+        "me.googleStart",
+        "me.googleComplete",
+        "me.googleNonce",
+        "me.googleAndroid",
+        "me.disconnectGoogle",
       ].sort(),
     );
   });
 
-  it("TP-0.32 (S-5): PUBLIC_PROCEDURES is meta.clientConfig plus §5.1's S-1, S-3, S-4 and S-5 entries", () => {
+  it("TP-0.32 (S-6): PUBLIC_PROCEDURES is meta.clientConfig plus all 14 of §5.1's entries", () => {
     expect([...PUBLIC_PROCEDURES].sort()).toEqual(
       [
         "auth.signUpOptions",
@@ -84,8 +94,14 @@ describe("TP-0.32 (U): the wiring points, as of S-5", () => {
         "auth.requestPasswordReset",
         "auth.previewReset",
         "auth.resetPassword",
+        // S-6
+        "auth.googleStart",
+        "auth.googleComplete",
+        "auth.googleNonce",
+        "auth.googleAndroid",
       ].sort(),
     );
+    expect(PUBLIC_PROCEDURES.size).toBe(15);
   });
 
   it("TP-0.32 (S-3): buildJobRegistry() has the platform's jobs plus identity.email-send and identity.purge", () => {

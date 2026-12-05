@@ -1,4 +1,4 @@
-// me.get (F-56; identity LLD §5.3) and default deny over the whole contract (TP-0.26, as of S-4).
+// me.get (F-56; identity LLD §5.3) and default deny over the whole contract (TP-0.26, as of S-6).
 // TP-3.23, TP-0.26, plus extra cases ending in "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { contract, listProcedures } from "@budmon/contract";
@@ -153,6 +153,10 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
     "me.twoStepReplaceConfirm": { code: "123456" },
     "me.changePassword": { newPassword: "violet staircase umbrella" },
     "me.addPassword": { newPassword: "violet staircase umbrella" },
+    "me.googleStart": { intent: "link", returnTo: "/" },
+    "me.googleComplete": { handoff: `bmh_${"A".repeat(43)}`, tokenDelivery: "cookie" },
+    "me.googleNonce": { intent: "link" },
+    "me.googleAndroid": { idToken: "x.y.z" },
   };
 
   it("TP-0.26: S-1's public identity procedures are in PUBLIC_PROCEDURES", () => {
@@ -199,6 +203,27 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
       expect(procedures.map((p) => p.path)).toContain(path);
     }
     const authed = ["me.changePassword", "me.addPassword"];
+    expect(procedures.map((p) => p.path)).toEqual(expect.arrayContaining(authed));
+    for (const path of authed) expect(PUBLIC_PROCEDURES.has(path), path).toBe(false);
+  });
+
+  it("TP-0.26 (S-6): the four auth.google* procedures are public; me.google* and me.disconnectGoogle are in the contract and not public", () => {
+    for (const path of [
+      "auth.googleStart",
+      "auth.googleComplete",
+      "auth.googleNonce",
+      "auth.googleAndroid",
+    ]) {
+      expect(PUBLIC_PROCEDURES.has(path), path).toBe(true);
+      expect(procedures.map((p) => p.path)).toContain(path);
+    }
+    const authed = [
+      "me.googleStart",
+      "me.googleComplete",
+      "me.googleNonce",
+      "me.googleAndroid",
+      "me.disconnectGoogle",
+    ];
     expect(procedures.map((p) => p.path)).toEqual(expect.arrayContaining(authed));
     for (const path of authed) expect(PUBLIC_PROCEDURES.has(path), path).toBe(false);
   });
