@@ -22,6 +22,7 @@ export const identityJobs = {
     retryLimit: 5,
     retryDelaySeconds: 60,
     retryBackoff: true,
+    batchSize: 10,
   }),
   exportBuild: defineJob({
     name: "identity.export-build",

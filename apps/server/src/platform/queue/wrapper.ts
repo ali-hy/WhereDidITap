@@ -62,7 +62,13 @@ export function wrapHandler<P>(
 ): (jobs: WorkJob[]) => Promise<JobDisposition[]> {
   return async (jobs) => {
     const results: JobDisposition[] = [];
-    for (const job of jobs) {
+    // A batch runs oldest first, then by id.
+    const ordered = [...jobs].sort(
+      (x, y) =>
+        (x.createdOn?.getTime() ?? 0) - (y.createdOn?.getTime() ?? 0) ||
+        (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+    );
+    for (const job of ordered) {
       // A-207: pg-boss counts retries from 0.
       const attempt = job.retryCount + 1;
       const started = deps.clock.now().epochMilliseconds;
