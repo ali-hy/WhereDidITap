@@ -1,6 +1,6 @@
 // F-158: the page behind the emailed reset link: a new password, and a code when two-step is on.
-import { useNavigate } from "@tanstack/solid-router";
-import { createEffect, createSignal, onMount, Show, type JSX } from "solid-js";
+import { Link, useNavigate } from "@tanstack/solid-router";
+import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
 import { messages } from "../../i18n/messages.js";
@@ -22,8 +22,59 @@ import { requestNewCodes } from "../settings/newCodesIntent.js";
 
 const PASSWORD_ID = "reset-password";
 
+const STORE_KEY = "budmon.reset";
+const KEEP_MS = 30 * 60 * 1000;
+const TOKEN_PATTERN = /^bmp_[A-Za-z0-9_-]{43}$/;
+
+/** The token kept for this tab (reloads), for 30 minutes. */
+function loadStoredToken(): string | null {
+  try {
+    const raw = sessionStorage.getItem(STORE_KEY);
+    if (raw === null) return null;
+    const { t, at } = JSON.parse(raw) as { t?: unknown; at?: unknown };
+    if (
+      typeof t === "string" &&
+      typeof at === "number" &&
+      Date.now() - at < KEEP_MS &&
+      TOKEN_PATTERN.test(t)
+    ) {
+      return t;
+    }
+    sessionStorage.removeItem(STORE_KEY);
+  } catch {
+    // Unreadable storage: the token stays in component state only.
+  }
+  return null;
+}
+
+function storeToken(token: string): void {
+  try {
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({ t: token, at: Date.now() }));
+  } catch {
+    // Blocked storage: a reload loses the token.
+  }
+}
+
+function clearStoredToken(): void {
+  try {
+    sessionStorage.removeItem(STORE_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+/** The fragment's token when valid (and stored), else the stored one; null when none is usable. */
+function resolveToken(): string | null {
+  const fragment = readFragmentToken("t");
+  if (fragment === null) return loadStoredToken();
+  if (!TOKEN_PATTERN.test(fragment)) return null;
+  storeToken(fragment);
+  return fragment;
+}
+
 type State =
   | { kind: "checking" }
+  | { kind: "signedInAsOther" }
   | { kind: "ready"; twoStepRequired: boolean }
   | { kind: "invalid"; tooManyCodes: boolean }
   | { kind: "failed" };
@@ -35,8 +86,10 @@ export function ResetPasswordPage(): JSX.Element {
   const navigate = useNavigate();
   const gate = createRateLimitGate();
 
-  // The token lives in this variable only; the fragment is cleared as it is read.
+  // The fragment is cleared as it is read; the token is kept here and in this tab's storage.
   let token: string | null = null;
+  // Set by a submit or Retry: the next settled state moves focus to its heading.
+  let focusPending = false;
   const [state, setState] = createSignal<State>({ kind: "checking" });
   const [password, setPassword] = createSignal("");
   const [error, setError] = createSignal<string | undefined>(undefined);
@@ -47,10 +100,27 @@ export function ResetPasswordPage(): JSX.Element {
     setDocumentTitle(t(state().kind === "invalid" ? m.resetTitle : m.resetNewTitle), t);
   });
 
+  createEffect(
+    on(
+      () => state().kind,
+      (kind) => {
+        if (!focusPending || kind === "checking") return;
+        focusPending = false;
+        setTimeout(() => document.querySelector<HTMLElement>("main h1")?.focus(), 0);
+      },
+      { defer: true },
+    ),
+  );
+
   const preview = async (): Promise<void> => {
     setState({ kind: "checking" });
     if (token === null) {
+      clearStoredToken();
       setState({ kind: "invalid", tooManyCodes: false });
+      return;
+    }
+    if ((await session.ready()) === "signed_in") {
+      setState({ kind: "signedInAsOther" });
       return;
     }
     try {
@@ -59,6 +129,7 @@ export function ResetPasswordPage(): JSX.Element {
     } catch (err) {
       const app = toAppError(err);
       if (app.kind === "defined" && app.key === "RESET_LINK_INVALID") {
+        clearStoredToken();
         setState({ kind: "invalid", tooManyCodes: false });
         return;
       }
@@ -68,14 +139,30 @@ export function ResetPasswordPage(): JSX.Element {
     }
   };
   onMount(() => {
-    token = readFragmentToken("t");
+    token = resolveToken();
     void preview();
   });
+
+  /** Ends the visitor's session without leaving the page, then previews the same link. */
+  const signOutAndContinue = async (): Promise<void> => {
+    setSummary([]);
+    try {
+      await session.signOut({ navigate: false });
+    } catch (err) {
+      const { descriptor, values } = identityErrorMessage(toAppError(err), "mutation");
+      setSummary([{ text: t(descriptor, values) }]);
+      return;
+    }
+    focusPending = true;
+    await preview();
+    focusPending = false;
+  };
 
   /** Sends the new password (and the code); a string result is shown on the code field. */
   const save = async (factor: TwoStepValue): Promise<TwoStepResult> => {
     setSummary([]);
     if (busy() || token === null) return;
+    focusPending = true;
     const found = newPasswordProblem(password());
     if (found !== undefined) {
       setError(t(found));
@@ -93,6 +180,7 @@ export function ResetPasswordPage(): JSX.Element {
         tokenDelivery: "cookie",
       });
       token = null;
+      clearStoredToken();
       await session.markSignedIn();
       await navigate({ href: "/" });
       showToast({ tone: "success", message: t(m.resetDone) });
@@ -122,11 +210,14 @@ export function ResetPasswordPage(): JSX.Element {
       const app = toAppError(err);
       if (app.kind === "defined") {
         if (app.key === "RESET_LINK_INVALID") {
+          clearStoredToken();
           const reason = (app.data as { reason?: unknown } | undefined)?.reason;
           setState({ kind: "invalid", tooManyCodes: reason === "too_many_codes" });
           return;
         }
-        if (app.key === "TWO_STEP_CODE_INVALID") return t(m.twostepCodeWrong);
+        if (app.key === "TWO_STEP_CODE_INVALID") {
+          return t(factor.recoveryCode === undefined ? m.twostepCodeWrong : m.twostepRecoveryWrong);
+        }
         if (app.key === "PASSWORD_TOO_WEAK") {
           const reason = (app.data as { reason?: unknown } | undefined)?.reason;
           const weak = weakPasswordMessage(reason);
@@ -146,6 +237,7 @@ export function ResetPasswordPage(): JSX.Element {
       const { descriptor, values } = identityErrorMessage(app, "mutation");
       setSummary([{ text: t(descriptor, values) }]);
     } finally {
+      focusPending = false;
       setBusy(false);
     }
   };
@@ -187,6 +279,22 @@ export function ResetPasswordPage(): JSX.Element {
           </h1>
         </div>
       </Show>
+      <Show when={state().kind === "signedInAsOther"}>
+        <div class="flex flex-col gap-4">
+          <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
+            {t(m.resetNewTitle)}
+          </h1>
+          <FormErrorSummary messages={summary()} />
+          <p class="text-fg [overflow-wrap:anywhere]">
+            {t(m.resetSignedInAsOther, { email: session.me()?.email ?? "" })}
+          </p>
+          <div data-button-row>
+            <Button variant="primary" fullWidth onClick={() => void signOutAndContinue()}>
+              {t(m.inviteSignOutContinue)}
+            </Button>
+          </div>
+        </div>
+      </Show>
       <Show when={state().kind === "failed"}>
         <div class="flex flex-col gap-4">
           <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
@@ -194,7 +302,15 @@ export function ResetPasswordPage(): JSX.Element {
           </h1>
           <FormErrorSummary messages={summary()} />
           <div data-button-row>
-            <Button variant="secondary" onClick={() => void preview()}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                focusPending = true;
+                void preview().finally(() => {
+                  focusPending = false;
+                });
+              }}
+            >
               {t(messages.errorFallbackRetry)}
             </Button>
           </div>
@@ -210,7 +326,7 @@ export function ResetPasswordPage(): JSX.Element {
               {t(invalid().tooManyCodes ? m.resetTooManyCodes : m.resetInvalid)}
             </p>
             <p>
-              <a href="/forgot-password">{t(m.resetRequestNew)}</a>
+              <Link to="/forgot-password">{t(m.resetRequestNew)}</Link>
             </p>
           </div>
         )}

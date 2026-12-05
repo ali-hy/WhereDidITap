@@ -1,6 +1,6 @@
 // F-159 (S-1): the invitation page, password path. States: checking, join, setup, problem.
 import { Temporal } from "@budmon/shared";
-import { useNavigate } from "@tanstack/solid-router";
+import { Link, useNavigate } from "@tanstack/solid-router";
 import {
   createEffect,
   createSignal,
@@ -16,7 +16,7 @@ import { useApi } from "../../api/ApiProvider.js";
 import { toAppError, type AppError } from "../../api/errors.js";
 import { messages } from "../../i18n/messages.js";
 import { useI18n } from "../../i18n/useI18n.js";
-import { Button } from "../../ui/Button.js";
+import { Button, buttonClasses } from "../../ui/Button.js";
 import { Icon } from "../../ui/icons/Icon.js";
 import { ComboboxField, type ComboboxOption } from "../../ui/ComboboxField.js";
 import { PasswordField } from "../../ui/PasswordField.js";
@@ -352,7 +352,7 @@ export function InvitePage(): JSX.Element {
             </Button>
           </div>
           <p class="mt-4 text-center">
-            <a href="/sign-in">{t(m.inviteHaveAccount)}</a>
+            <Link to="/sign-in">{t(m.inviteHaveAccount)}</Link>
           </p>
         </Match>
         <Match when={view().name === "setup"}>
@@ -440,9 +440,9 @@ function ProblemView(props: {
         <Show
           when={problem().kind === "failed"}
           fallback={
-            <Button variant="primary" href="/sign-in">
+            <Link to="/sign-in" class={buttonClasses({ variant: "primary" })}>
               {t(m.signinSubmit)}
-            </Button>
+            </Link>
           }
         >
           <Button variant="primary" onClick={props.onRetry}>

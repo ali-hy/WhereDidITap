@@ -1,5 +1,5 @@
 // F-156: S-2, the second step of a sign-in.
-import { useNavigate, useSearch } from "@tanstack/solid-router";
+import { Link, useNavigate, useSearch } from "@tanstack/solid-router";
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
@@ -90,7 +90,7 @@ export function TwoStepPage(): JSX.Element {
     } catch (err) {
       const error = toAppError(err);
       if (error.kind === "defined" && error.key === "TWO_STEP_CODE_INVALID") {
-        return t(m.twostepCodeWrong);
+        return t(value.recoveryCode === undefined ? m.twostepCodeWrong : m.twostepRecoveryWrong);
       }
       if (error.kind === "defined" && error.key === "TWO_STEP_CHALLENGE_EXPIRED") {
         const reason = (error.data as { reason?: unknown } | undefined)?.reason;
@@ -137,7 +137,7 @@ export function TwoStepPage(): JSX.Element {
           <p class="mt-2 text-fg-muted">{t(m.twostepLostHelpBody)}</p>
         </details>
         <p>
-          <a href="/sign-in">{t(m.twostepBack)}</a>
+          <Link to="/sign-in">{t(m.twostepBack)}</Link>
         </p>
       </div>
     </SignedOutColumn>

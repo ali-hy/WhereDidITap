@@ -185,6 +185,8 @@
     <string name="twostep_back">Back to sign in</string>
     <string name="twostep_code_invalid">Enter the 6 digits from your app.</string>
     <string name="twostep_recovery_invalid">Enter a code like 7KQ2-M3XD-4TRA.</string>
+    <string name="twostep_recovery_wrong">That recovery code didn\'t work. Check it, or try another one.</string>
+    <string name="confirm_password_wrong">That password is incorrect. Try again.</string>
     <string name="twostep_code_wrong">That code didn\'t work. Check your app and try again.</string>
     <string name="twostep_too_many">Too many attempts. Sign in again.</string>
     <string name="twostep_timeout">This sign-in timed out. Sign in again.</string>

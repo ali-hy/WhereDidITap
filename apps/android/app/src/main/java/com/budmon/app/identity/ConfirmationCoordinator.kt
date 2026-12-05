@@ -140,8 +140,11 @@ class ConfirmationCoordinator
             val key = (error as? ApiError.Defined)?.key
             mutableForm.value =
                 when {
-                    key == "INVALID_CREDENTIALS" -> mutableForm.value.copy(error = R.string.error_invalid_credentials)
-                    key == "TWO_STEP_CODE_INVALID" -> mutableForm.value.copy(error = R.string.twostep_code_wrong, value = "")
+                    key == "INVALID_CREDENTIALS" -> mutableForm.value.copy(error = R.string.confirm_password_wrong)
+                    key == "TWO_STEP_CODE_INVALID" -> {
+                        val wrong = if (mutableForm.value.useRecovery) R.string.twostep_recovery_wrong else R.string.twostep_code_wrong
+                        mutableForm.value.copy(error = wrong, value = "")
+                    }
                     else -> mutableForm.value.copy(formError = IdentityErrorMessages.forError(error, Operation.Read))
                 }
         }

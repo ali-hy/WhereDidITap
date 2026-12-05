@@ -685,6 +685,18 @@ export const identityMessages = defineMessages({
     id: "reset.resendIn",
     defaultMessage: "{s, plural, one {Send again in # second} other {Send again in # seconds}}",
   },
+  resetSignedInAsOther: {
+    id: "reset.signedInAsOther",
+    defaultMessage: "You're signed in as {email}. Sign out to use this reset link.",
+  },
+  confirmPasswordWrong: {
+    id: "confirm.password.wrong",
+    defaultMessage: "That password is incorrect. Try again.",
+  },
+  twostepRecoveryWrong: {
+    id: "twostep.recovery.wrong",
+    defaultMessage: "That recovery code didn't work. Check it, or try another one.",
+  },
   resetNewTitle: {
     id: "reset.newTitle",
     defaultMessage: "Choose a new password",

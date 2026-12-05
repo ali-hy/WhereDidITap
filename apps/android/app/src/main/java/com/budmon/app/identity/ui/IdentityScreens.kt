@@ -9,16 +9,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +36,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,9 +60,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -96,13 +98,13 @@ import com.budmon.app.ui.components.AppPasswordField
 import com.budmon.app.ui.components.AppTextField
 import com.budmon.app.ui.components.Wordmark
 import com.budmon.app.ui.theme.AppColors
-import okhttp3.HttpUrl
 import java.text.DateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import okhttp3.HttpUrl
 
 @Composable
 internal fun uiString(text: UiText): String =
@@ -540,11 +542,14 @@ private fun PickerField(
         Box(Modifier.matchParentSize().clickable { open = true })
     }
     if (open) {
-        ModalBottomSheet(onDismissRequest = {
-            open = false
-            query = ""
-        }) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                open = false
+                query = ""
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(Modifier.imePadding().padding(horizontal = 16.dp)) {
                 AppTextField(value = query, onValueChange = { query = it }, label = stringResource(R.string.setup_search))
                 LazyColumn {
                     items(options.filter { it.second.contains(query.trim(), ignoreCase = true) }, key = { it.first }) { (value, text) ->

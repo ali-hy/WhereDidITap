@@ -21,6 +21,7 @@ export function checkPassword(
   const n = Array.from(p).length;
   if (n < MIN_LENGTH) return "too_short";
   if (n > MAX_LENGTH) return "too_long";
+  if (/^\s+$/u.test(p)) return "common";
   const lower = p.toLowerCase();
   if (common.has(lower)) return "common";
   const local = localPart(email);

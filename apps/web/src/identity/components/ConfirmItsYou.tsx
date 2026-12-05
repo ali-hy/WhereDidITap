@@ -91,7 +91,7 @@ export function ConfirmItsYouDialog(): JSX.Element {
     } catch (err) {
       const app = toAppError(err);
       if (app.kind === "defined" && app.key === "TWO_STEP_CODE_INVALID") {
-        return t(m.twostepCodeWrong);
+        return t(value.recoveryCode === undefined ? m.twostepCodeWrong : m.twostepRecoveryWrong);
       }
       if (app.kind === "defined" && app.key === "RATE_LIMITED") {
         const seconds = (app.data as { retryAfterSeconds?: unknown } | undefined)
@@ -126,7 +126,7 @@ export function ConfirmItsYouDialog(): JSX.Element {
           ?.retryAfterSeconds;
         gate.block(typeof seconds === "number" ? seconds : undefined);
       } else if (app.kind === "defined" && app.key === "INVALID_CREDENTIALS") {
-        setError(t(m.errorInvalidCredentials));
+        setError(t(m.confirmPasswordWrong));
       } else {
         const { descriptor, values } = identityErrorMessage(app, "read");
         setSummary([{ text: t(descriptor, values) }]);

@@ -112,7 +112,8 @@ class TwoStepViewModel
             if (error is ApiError.Defined) {
                 when (error.key) {
                     "TWO_STEP_CODE_INVALID" -> {
-                        form = form.copy(error = R.string.twostep_code_wrong, value = "")
+                        val wrong = if (recovery) R.string.twostep_recovery_wrong else R.string.twostep_code_wrong
+                        form = form.copy(error = wrong, value = "")
                         return
                     }
 

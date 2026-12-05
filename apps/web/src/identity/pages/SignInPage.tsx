@@ -1,5 +1,5 @@
 // F-155: the sign-in page. S-1 had the shell; S-3 adds the form.
-import { useNavigate, useSearch } from "@tanstack/solid-router";
+import { Link, useNavigate, useSearch } from "@tanstack/solid-router";
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
@@ -183,7 +183,12 @@ export function SignInPage(): JSX.Element {
           error={errors().password}
         />
         <p>
-          <a href="/forgot-password">{t(m.signinForgot)}</a>
+          <Link
+            to="/forgot-password"
+            search={email().trim() === "" ? {} : { email: email().trim() }}
+          >
+            {t(m.signinForgot)}
+          </Link>
         </p>
         <div data-button-row>
           <Button
@@ -198,7 +203,7 @@ export function SignInPage(): JSX.Element {
         </div>
       </form>
       <p class="mt-4">
-        <a href="/privacy">{t(m.signinPrivacy)}</a>
+        <Link to="/privacy">{t(m.signinPrivacy)}</Link>
       </p>
     </SignedOutColumn>
   );
