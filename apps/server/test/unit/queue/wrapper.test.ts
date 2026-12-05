@@ -185,7 +185,10 @@ const BATCH_IDS = [
 ];
 
 /** Three jobs n 1..3, created a second apart (so the wrapper runs them in this order). */
-function batchOf3(signals: (AbortSignal | undefined)[] = [], retryCounts: number[] = []): WorkJob[] {
+function batchOf3(
+  signals: (AbortSignal | undefined)[] = [],
+  retryCounts: number[] = [],
+): WorkJob[] {
   return BATCH_IDS.map((id, i) => ({
     id,
     data: { n: i + 1 },
@@ -253,7 +256,9 @@ describe("TP-6.19: wrapHandler's settle and aborted jobs (F-76, A-552)", () => {
   it("TP-6.19 (U-b): the second job's signal aborted before the batch → jobs 1 and 3 handled and completed; job 2 failed with JobFailure('aborted'), its handler not called, one job_skipped log; no report and no dead-letter count", async () => {
     const aborted = new AbortController();
     aborted.abort();
-    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() => Promise.resolve(undefined));
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
     // Job 2 is on its last attempt (retryCount 1, retryLimit 1): a skip still isn't a dead-letter.
     const { run, obs } = wrappedWithSettle(handler, () => Promise.resolve());
 
@@ -283,7 +288,9 @@ describe("TP-6.19: wrapHandler's settle and aborted jobs (F-76, A-552)", () => {
     const settle = vi.fn<Settle>((job) =>
       job.id === BATCH_IDS[0] ? Promise.reject(new Error("connection reset")) : Promise.resolve(),
     );
-    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() => Promise.resolve(undefined));
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
     const { run, obs } = wrappedWithSettle(handler, settle);
 
     const results = await run(batchOf3());
@@ -303,7 +310,9 @@ describe("TP-6.19: wrapHandler's settle and aborted jobs (F-76, A-552)", () => {
 
   it("TP-6.19 (U-d): no settle (batch size 1) → the batch runs and completes as before, nothing settled", async () => {
     const settle = vi.fn<Settle>(() => Promise.resolve());
-    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() => Promise.resolve(undefined));
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
     const { run } = wrappedWithSettle(handler);
 
     const results = await run(batchOf3());

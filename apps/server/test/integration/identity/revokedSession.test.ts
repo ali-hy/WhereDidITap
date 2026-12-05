@@ -87,7 +87,12 @@ async function raceWithRevocation(
       20_000,
       "the request to wait on the user row",
     );
-    await sessionsRepo.revoke(tx, session.sessionId, "password_reset", new Date(NOW.epochMilliseconds));
+    await sessionsRepo.revoke(
+      tx,
+      session.sessionId,
+      "password_reset",
+      new Date(NOW.epochMilliseconds),
+    );
   });
   if (pending === undefined) throw new Error("the request wasn't started");
   return pending;
@@ -122,9 +127,7 @@ describe("TP-5.21: revoked sessions fail step-up (F-28, F-73, F-74, A-117)", () 
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe("UNAUTHENTICATED");
     expect(await passwordIs(user.id, FACTORY_PASSWORD)).toBe(true);
-    expect((await securityEvents(h, user.id)).map((e) => e.kind)).not.toContain(
-      "password_changed",
-    );
+    expect((await securityEvents(h, user.id)).map((e) => e.kind)).not.toContain("password_changed");
     expect(await emailJobs(api, "password_changed")).toEqual([]);
   }, 60_000);
 
