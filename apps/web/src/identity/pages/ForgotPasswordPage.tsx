@@ -12,12 +12,11 @@ import { setDocumentTitle } from "../../ui/a11y.js";
 import { FormErrorSummary } from "../../ui/forms.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
+import { SLOT, splitAtSlot } from "../slotText.js";
 
 const EMAIL_ID = "forgot-email";
 const COUNTDOWN_ID = "forgot-resend-in";
 const RESEND_AFTER_MS = 60_000;
-/** Marks where the address goes, so the catalog's sentence can be split around a `<bdi>`. */
-const SLOT = "\u0000";
 
 export function ForgotPasswordPage(): JSX.Element {
   const { t } = useI18n();
@@ -113,8 +112,7 @@ export function ForgotPasswordPage(): JSX.Element {
     void send(email().trim());
   };
 
-  const sentParts = (): string[] =>
-    t(m.resetSent, { email: SLOT }).replace(/[⁨⁩]/g, "").split(SLOT);
+  const sentParts = (): [string, string] => splitAtSlot(t(m.resetSent, { email: SLOT }));
 
   return (
     <SignedOutColumn>
@@ -169,9 +167,9 @@ export function ForgotPasswordPage(): JSX.Element {
               {t(m.resetSentTitle)}
             </h1>
             <p class="text-fg [overflow-wrap:anywhere]">
-              {sentParts()[0] ?? ""}
+              {sentParts()[0]}
               <bdi dir="ltr">{address()}</bdi>
-              {sentParts()[1] ?? ""}
+              {sentParts()[1]}
             </p>
             <p class="text-fg-muted">{t(m.resetResend)}</p>
             <FormErrorSummary messages={summary()} />

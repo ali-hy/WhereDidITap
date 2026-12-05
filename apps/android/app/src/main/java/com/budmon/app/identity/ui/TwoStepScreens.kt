@@ -273,9 +273,15 @@ fun ConfirmItsYouSheet(
                     variant = AppButtonVariant.Tertiary,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(stringResource(R.string.confirm_submit), onSubmit, busy = form.busy)
-                AppButton(stringResource(R.string.confirm_cancel), onCancel, variant = AppButtonVariant.Secondary, enabled = !form.busy)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AppButton(stringResource(R.string.confirm_submit), onSubmit, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                AppButton(
+                    stringResource(R.string.confirm_cancel),
+                    onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = AppButtonVariant.Secondary,
+                    enabled = !form.busy,
+                )
             }
         }
     }
@@ -616,9 +622,15 @@ fun ChangePasswordSheet(
                 Text(stringResource(R.string.password_sign_out_others))
             }
             form.formError?.let { ErrorLine(uiString(it)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(stringResource(R.string.password_save), onSave, busy = form.busy)
-                AppButton(stringResource(R.string.confirm_cancel), onDismiss, variant = AppButtonVariant.Secondary, enabled = !form.busy)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AppButton(stringResource(R.string.password_save), onSave, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                AppButton(
+                    stringResource(R.string.confirm_cancel),
+                    onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = AppButtonVariant.Secondary,
+                    enabled = !form.busy,
+                )
             }
         }
     }

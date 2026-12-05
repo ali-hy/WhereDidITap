@@ -1,6 +1,6 @@
 // F-158: the page behind the emailed reset link: a new password, and a code when two-step is on.
 import { Link, useNavigate } from "@tanstack/solid-router";
-import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
 import { messages } from "../../i18n/messages.js";
@@ -91,6 +91,8 @@ export function ResetPasswordPage(): JSX.Element {
   let token: string | null = null;
   // Set by a submit or Retry: the next settled state moves focus to its heading.
   let focusPending = false;
+  // Each run (load, hashchange, Retry, preview after sign-out) takes a number; older answers are dropped.
+  let sequence = 0;
   const [state, setState] = createSignal<State>({ kind: "checking" });
   const [password, setPassword] = createSignal("");
   const [error, setError] = createSignal<string | undefined>(undefined);
@@ -107,41 +109,75 @@ export function ResetPasswordPage(): JSX.Element {
       (kind) => {
         if (!focusPending || kind === "checking") return;
         focusPending = false;
-        setTimeout(() => document.querySelector<HTMLElement>("main h1")?.focus(), 0);
+        focusHeading();
       },
       { defer: true },
     ),
   );
 
-  const preview = async (): Promise<void> => {
+  const focusHeading = (): void => {
+    setTimeout(() => document.querySelector<HTMLElement>("main h1")?.focus(), 0);
+  };
+
+  /** Previews the current token for run `mine`; `focus` moves focus to the settled state's heading. */
+  const preview = async (mine: number, focus = false): Promise<void> => {
+    const settle = (next: State): void => {
+      setState(next);
+      if (focus) focusHeading();
+    };
     setState({ kind: "checking" });
     if (token === null) {
       clearStoredToken();
-      setState({ kind: "invalid", tooManyCodes: false });
+      settle({ kind: "invalid", tooManyCodes: false });
       return;
     }
-    if ((await session.ready()) === "signed_in") {
-      setState({ kind: "signedInAsOther" });
+    const status = await session.ready();
+    if (mine !== sequence) return;
+    if (status === "signed_in") {
+      settle({ kind: "signedInAsOther" });
       return;
     }
     try {
       const result = await api.auth.previewReset({ token });
-      setState({ kind: "ready", twoStepRequired: result.twoStepRequired });
+      if (mine !== sequence) return;
+      settle({ kind: "ready", twoStepRequired: result.twoStepRequired });
     } catch (err) {
+      if (mine !== sequence) return;
       const app = toAppError(err);
       if (app.kind === "defined" && app.key === "RESET_LINK_INVALID") {
         clearStoredToken();
-        setState({ kind: "invalid", tooManyCodes: false });
+        settle({ kind: "invalid", tooManyCodes: false });
         return;
       }
       const { descriptor, values } = identityErrorMessage(app, "read");
       setSummary([{ text: t(descriptor, values) }]);
-      setState({ kind: "failed" });
+      settle({ kind: "failed" });
     }
   };
   onMount(() => {
+    sequence += 1;
     token = resolveToken();
-    void preview();
+    void preview(sequence);
+
+    // A link pasted into this tab changes only the fragment.
+    const onHashChange = (): void => {
+      if (!new URLSearchParams(location.hash.slice(1)).has("t")) return;
+      // During a save the link is only stripped.
+      if (busy()) {
+        readFragmentToken("t");
+        return;
+      }
+      sequence += 1;
+      token = resolveToken();
+      setPassword("");
+      setError(undefined);
+      setSummary([]);
+      void preview(sequence, true);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    onCleanup(() => {
+      window.removeEventListener("hashchange", onHashChange);
+    });
   });
 
   /** Ends the visitor's session without leaving the page, then previews the same link. */
@@ -155,7 +191,8 @@ export function ResetPasswordPage(): JSX.Element {
       return;
     }
     focusPending = true;
-    await preview();
+    sequence += 1;
+    await preview(sequence);
     focusPending = false;
   };
 
@@ -312,7 +349,8 @@ export function ResetPasswordPage(): JSX.Element {
               variant="secondary"
               onClick={() => {
                 focusPending = true;
-                void preview().finally(() => {
+                sequence += 1;
+                void preview(sequence).finally(() => {
                   focusPending = false;
                 });
               }}
