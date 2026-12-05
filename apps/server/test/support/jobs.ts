@@ -42,6 +42,7 @@ function job<P>(
     retryBackoff: true,
     expireInSeconds: 900,
     policy: "standard",
+    batchSize: 1,
     ...extra,
   };
 }
@@ -82,6 +83,20 @@ export const TEST_JOBS = {
     retryDelaySeconds: 0,
     retryBackoff: false,
   }),
+  /** TP-6.18 (A-550): fetched 10 at a time; one retry a minute later, so a failure stays `retry`. */
+  burst: job("test.burst", "general", z.object({ n: z.number().int() }), {
+    batchSize: 10,
+    retryLimit: 1,
+    retryDelaySeconds: 60,
+    retryBackoff: false,
+  }),
+  /** TP-6.19 (A-552): fetched 5 at a time; no retries. */
+  held: job("test.held", "general", z.object({ n: z.number().int() }), {
+    batchSize: 5,
+    retryLimit: 0,
+  }),
+  /** TP-6.18 (A-550): the default batch size of 1. */
+  single: job("test.single", "general", z.object({ n: z.number().int() }), { retryLimit: 0 }),
   /** TP-6.8 (A-227): a general queue that capture may send to (F-70's sendableFromCapture). */
   fromCapture: {
     ...job("test.from-capture", "general", z.object({ n: z.number().int() }), { retryLimit: 0 }),

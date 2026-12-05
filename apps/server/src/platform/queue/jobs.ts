@@ -15,6 +15,8 @@ export interface JobDefinition<P> {
   readonly retryBackoff: boolean;
   readonly expireInSeconds: number;
   readonly policy: QueuePolicy;
+  /** Jobs fetched and handled per batch, 1 to 20; a full batch is followed by another at once. */
+  readonly batchSize: number;
   readonly cron?: string;
   /** A-227: a general job that worker-capture may enqueue (F-75b's INSERT policy). */
   readonly sendableFromCapture?: boolean;
@@ -45,7 +47,14 @@ export function defineJob<P>(
     if (def.role !== "general") throw new TypeError(`a scheduled job must be general: ${def.name}`);
     if (!isCron(def.cron)) throw new TypeError(`invalid cron for ${def.name}`);
   }
+  if (
+    def.batchSize !== undefined &&
+    !(Number.isInteger(def.batchSize) && def.batchSize >= 1 && def.batchSize <= 20)
+  ) {
+    throw new TypeError(`batchSize must be an integer from 1 to 20: ${def.name}`);
+  }
   return {
+    batchSize: 1,
     retryLimit: 5,
     retryDelaySeconds: 30,
     retryBackoff: true,
