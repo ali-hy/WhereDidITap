@@ -698,6 +698,11 @@ test.describe("TP-5.19: the reset page with two-step, and its rate limit", () =>
     expect(wrongAnswer.status()).toBe(400);
     expect(await wrongAnswer.json()).toMatchObject({ code: "TWO_STEP_CODE_INVALID" });
     await expect(main.getByText(looseText(WRONG_CODE))).toBeVisible();
+    // On the code field: its error, described by it (unanchored: a hint may come first).
+    await expect(codeField).toHaveAttribute("aria-invalid", "true");
+    await expect(codeField).toHaveAccessibleDescription(
+      new RegExp(looseText(WRONG_CODE).source.slice(1, -1)),
+    );
     await expect(newPasswordField(main)).toHaveValue(NEW_PASSWORD);
 
     await codeField.fill(await auth.nextCode());
@@ -782,7 +787,23 @@ test.describe("TP-5.19: the reset page with two-step, and its rate limit", () =>
     const notice = main.getByRole("status").filter({ hasText: /Too many attempts/ });
     await expect(notice).toBeVisible();
     await expect(saveButton(page)).toBeDisabled();
+    // A second request would show up after the key press: give it 1.5 s (real time).
+    const another = page
+      .waitForRequest(
+        (r) =>
+          r.method() === "POST" &&
+          new URL(r.url()).pathname === "/api/v1/auth/password-reset/confirm",
+        { timeout: 1_500 },
+      )
+      .then(
+        () => true,
+        (e: unknown) => {
+          if (e instanceof Error && e.name === "TimeoutError") return false;
+          throw e;
+        },
+      );
     await newPasswordField(main).press("Enter");
+    expect(await another).toBe(false);
     await expect(saveButton(page)).toBeDisabled();
     expect(confirms).toHaveLength(1);
 

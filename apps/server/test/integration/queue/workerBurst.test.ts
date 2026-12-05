@@ -2,6 +2,7 @@
 // a batchSize-10 queue drains at the handler's speed; a batchSize-1 queue still waits the 2 s poll.
 // TP-6.18 (a) to (d) and the boss.work options of (e); createPgBoss's options are
 // test/unit/queue/createPgBoss.test.ts, defineJob's batchSize test/unit/queue/jobs.test.ts.
+// TP-6.19 (I) and TP-6.19dx (A-552): batched jobs complete one by one; F-78's settle wiring.
 // The real clock; the handlers record each job's payload and finish time and take about 10 ms.
 import { setTimeout as sleep } from "node:timers/promises";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,7 +20,7 @@ const heartbeatDir = mkdtempSync(path.join(tmpdir(), "budmon-burst-heartbeat-"))
 /** Payloads of this value make the burst handler throw (TP-6.18 (d)). */
 const THROWS = 202;
 
-describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-77, F-78, A-550)", () => {
+describe("TP-6.18, TP-6.19: a general worker drains a backlog from full batches and settles each job (F-70, F-76, F-77, F-78, A-550, A-552)", () => {
   let built: BuiltWorker;
   let stop: (() => Promise<void>) | undefined;
   /** The options of each boss.work call, by queue name. */
@@ -37,15 +38,37 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
       return null;
     };
 
+  /** TP-6.19 (I)'s payloads on held: the third of these the handler gets blocks. */
+  const HELD_NS = [41, 42, 43, 44, 45];
+  /** TP-6.19 (I): the held handler's calls for HELD_NS, in call order (job id). */
+  const heldCalls: string[] = [];
+  /** TP-6.19: releases the held queue's third handler call. */
+  let releaseThird: () => void = () => undefined;
+  const thirdReleased = new Promise<void>((resolve) => {
+    releaseThird = resolve;
+  });
+  /** TP-6.19dx: the args of each boss.complete call so far (F-78's settle, A-552). */
+  let completeCalls: () => unknown[][] = () => [];
+
+  const holding: JobHandler = async (payload, ctx) => {
+    if (!HELD_NS.includes((payload as { n: number }).n)) return null;
+    heldCalls.push(ctx.jobId);
+    if (heldCalls.length === 3) await thirdReleased;
+    return null;
+  };
+
   beforeAll(async () => {
     built = await buildWorkerContainer("general", {
-      registry: registryOf([TEST_JOBS.burst, TEST_JOBS.single]),
+      registry: registryOf([TEST_JOBS.burst, TEST_JOBS.single, TEST_JOBS.held]),
     });
     const boss = built.container.queueBoss ?? built.container.boss;
     const workSpy = vi.spyOn(boss, "work");
+    const completeSpy = vi.spyOn(boss, "complete");
+    completeCalls = () => completeSpy.mock.calls;
     const handlers = new Map<string, JobHandler>([
       [TEST_JOBS.burst.name, recording(TEST_JOBS.burst.name)],
       [TEST_JOBS.single.name, recording(TEST_JOBS.single.name)],
+      [TEST_JOBS.held.name, holding],
     ]);
     const w = await startWorkers(built.container, handlers, {
       heartbeatPath: path.join(heartbeatDir, "heartbeat"),
@@ -58,6 +81,7 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
   }, 60_000);
 
   afterAll(async () => {
+    releaseThird();
     await stop?.();
     await built.close();
     rmSync(heartbeatDir, { recursive: true, force: true });
@@ -142,7 +166,15 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
     const done = finishedOn(TEST_JOBS.burst.name, ns);
     expect(Math.max(...done.map((f) => f.at)) - start).toBeLessThan(3_000);
     expect(done.map((f) => f.n)).toEqual(ns);
-    for (const id of ids) expect((await stateOf(id ?? "")).state).toBe("completed");
+    // A handler's finish precedes its row's update; wait for the rows, as (d) does.
+    await waitFor(
+      async () =>
+        (await Promise.all(ids.map((id) => stateOf(id ?? "")))).every(
+          (s) => s.state === "completed",
+        ),
+      20_000,
+      "the 10 jobs to be completed in pgboss.job",
+    );
   }, 60_000);
 
   it("TP-6.18 (b): after burst has been idle 3 s, a single job on it completes within 3 s", async () => {
@@ -203,5 +235,47 @@ describe("TP-6.18: a general worker drains a backlog from full batches (F-70, F-
     // Enqueued in one transaction, so created_on ties and A-551's id tie-break is random: no order check.
     const done = finishedOn(TEST_JOBS.burst.name, ns).map((f) => f.n);
     expect(done.sort((a, b) => a - b)).toEqual([201, 203]);
+  }, 60_000);
+
+  it("TP-6.19 (I): a batch of 5 on held whose third handler blocks → jobs 1 and 2 already completed in pgboss.job while job 3 runs; after release all five completed, each handler called once (A-552)", async () => {
+    // One transaction, so one fetch gets all five; the third handler call blocks.
+    const ids = await enqueue(TEST_JOBS.held, HELD_NS, true);
+    await waitFor(() => Promise.resolve(heldCalls.length >= 3), 20_000, "the third handler");
+
+    const [first, second, third] = heldCalls;
+    const whileHeld = await Promise.all(
+      [first, second, third].map(async (id) => (await stateOf(id ?? "")).state),
+    );
+    releaseThird();
+    await waitFor(
+      async () =>
+        (await Promise.all(ids.map((id) => stateOf(id ?? "")))).every(
+          (s) => s.state === "completed",
+        ),
+      20_000,
+      "the held batch to be completed in pgboss.job",
+    );
+
+    expect(whileHeld).toEqual(["completed", "completed", "active"]);
+    expect([...heldCalls].sort()).toEqual(ids.map((id) => id ?? "").sort());
+  }, 60_000);
+
+  it("TP-6.19dx: F-78 passes settle only for batchSize > 1: boss.complete gets (name, { id, retryCount }) for held's jobs and is never called for single's (A-552)", async () => {
+    const heldIds = await enqueue(TEST_JOBS.held, [61, 62]);
+    const [singleId] = await enqueue(TEST_JOBS.single, [63]);
+    await waitFor(
+      async () =>
+        (await Promise.all([...heldIds, singleId].map((id) => stateOf(id ?? "")))).every(
+          (s) => s.state === "completed",
+        ),
+      40_000,
+      "the held and single jobs to be completed",
+    );
+
+    const calls = completeCalls();
+    expect(calls.filter((args) => args[0] === TEST_JOBS.single.name)).toEqual([]);
+    for (const id of heldIds) {
+      expect(calls).toContainEqual([TEST_JOBS.held.name, { id, retryCount: 0 }]);
+    }
   }, 60_000);
 });

@@ -90,6 +90,11 @@ export const TEST_JOBS = {
     retryDelaySeconds: 60,
     retryBackoff: false,
   }),
+  /** TP-6.19 (A-552): fetched 5 at a time; no retries. */
+  held: job("test.held", "general", z.object({ n: z.number().int() }), {
+    batchSize: 5,
+    retryLimit: 0,
+  }),
   /** TP-6.18 (A-550): the default batch size of 1. */
   single: job("test.single", "general", z.object({ n: z.number().int() }), { retryLimit: 0 }),
   /** TP-6.8 (A-227): a general queue that capture may send to (F-70's sendableFromCapture). */

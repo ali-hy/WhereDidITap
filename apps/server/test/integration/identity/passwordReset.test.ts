@@ -1037,7 +1037,7 @@ describe("TP-5.18: concurrent resets, changes and adds (A-115 lock order)", () =
     expect((await resetRow(resetId))?.["used_at"]).not.toBeNull();
   });
 
-  it("TP-5.18 (b): a reset with link 1 and me.changePassword started together → both settle without 40P01 or 500: the change first (the reset RESET_LINK_INVALID, twostep.ip not hit) or the reset first (twostep.ip hit once)", async () => {
+  it("TP-5.18 (b): a reset with link 1 and me.changePassword started together → both settle without 40P01 or 500: the change first (the reset RESET_LINK_INVALID, twostep.ip not hit, the change's password stored) or the reset first (twostep.ip hit once; A-117: the change 401 UNAUTHENTICATED, the reset's password stored, its new session live)", async () => {
     const { user } = await twoStepUser(api, { now: NOW });
     const session = await sessionFactory(h, { userId: user.id, now: NOW, confirmedAt: NOW });
     const link1 = await linkFor(user.id);
@@ -1054,6 +1054,14 @@ describe("TP-5.18: concurrent resets, changes and adds (A-115 lock order)", () =
     if (resetRes.status === 200) {
       expect(hits).toBe(1);
       expect((await resetRow(link1.resetId))?.["used_at"]).not.toBeNull();
+      // A-117: the reset revoked the change's session before the change's re-check.
+      expect(changeRes.status).toBe(401);
+      expect(errorOf(changeRes).code).toBe("UNAUTHENTICATED");
+      expect(await passwordIs(user.id, NEW_PASSWORD)).toBe(true);
+      const resetToken = (resetRes.json() as { tokens: { accessToken: string } }).tokens
+        .accessToken;
+      const me = await call(api.app, "GET", "/me", undefined, { headers: bearer(resetToken) });
+      expect(me.status).toBe(200);
     } else {
       expectLinkInvalid(resetRes);
       expect(changeRes.status).toBe(200);
