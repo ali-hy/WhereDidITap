@@ -57,6 +57,7 @@ data class Me(
     val hasPassword: Boolean = false,
     val passwordUpdatedAt: Instant? = null,
     val confirmedUntil: Instant? = null,
+    val googleEmail: String? = null,
 )
 
 /** What the two-step screen needs from the first factor; [password] lets it offer to save it. */
@@ -65,6 +66,7 @@ data class TwoStepChallenge(
     val expiresAt: Instant,
     val email: String,
     val password: String?,
+    val viaGoogle: Boolean = false,
 ) {
     // The token and password never reach a log.
     override fun toString(): String = "TwoStepChallenge(expiresAt=$expiresAt)"
@@ -82,6 +84,7 @@ data class TwoStepSecret(
 data class TwoStepVerified(
     val pending: PendingSignIn,
     val recoveryCodesLeft: Int?,
+    val googleLinked: Boolean = false,
 ) {
     // The pending sign-in holds the session's tokens.
     override fun toString(): String = "TwoStepVerified(recoveryCodesLeft=$recoveryCodesLeft)"
@@ -92,7 +95,27 @@ data class PendingSignIn(
     val session: StoredSession,
     val deviceToken: String?,
     val me: Me,
+    val viaGoogle: Boolean = false,
 )
+
+enum class GoogleIntent(val wire: String) { SignIn("sign_in"), SignUp("sign_up"), Link("link"), Confirm("confirm") }
+
+sealed interface GoogleSignInOutcome {
+    data class Ready(val pending: PendingSignIn, val googleLinked: Boolean) : GoogleSignInOutcome
+
+    data class TwoStepRequired(val challengeToken: String, val expiresAt: Instant) : GoogleSignInOutcome
+
+    data class SignUp(val ticket: String, val googleEmail: String, val suggestedName: String?) : GoogleSignInOutcome {
+        // The ticket never reaches a log.
+        override fun toString(): String = "SignUp(googleEmail=$googleEmail)"
+    }
+}
+
+sealed interface MeGoogleOutcome {
+    data object Linked : MeGoogleOutcome
+
+    data class Confirmed(val confirmedUntil: Instant) : MeGoogleOutcome
+}
 
 sealed interface SignInOutcome {
     data class Ready(val pending: PendingSignIn) : SignInOutcome
@@ -203,6 +226,7 @@ constructor(
             hasPassword = o.flag("hasPassword"),
             passwordUpdatedAt = o.strOrNull("passwordUpdatedAt")?.let(::parseInstant),
             confirmedUntil = o.strOrNull("confirmedUntil")?.let(::parseInstant),
+            googleEmail = (o["google"] as? JsonObject)?.strOrNull("email"),
         )
     }
 
@@ -262,7 +286,10 @@ constructor(
     }
 
     /** `me` with the new access token, as a [PendingSignIn]; a failure ends the new session and rethrows. */
-    private suspend fun pendingFrom(tokens: JsonObject): PendingSignIn {
+    private suspend fun pendingFrom(
+        tokens: JsonObject,
+        viaGoogle: Boolean = false,
+    ): PendingSignIn {
         val session =
             try {
                 tokens.toStoredSession(userId = "")
@@ -276,7 +303,7 @@ constructor(
                 abandon(session.accessToken)
                 throw e
             }
-        return PendingSignIn(session.copy(userId = me.id), tokens.strOrNull("deviceToken"), me)
+        return PendingSignIn(session.copy(userId = me.id), tokens.strOrNull("deviceToken"), me, viaGoogle)
     }
 
     /** Signs in with a password; nothing is stored until [commitSignIn]. */
@@ -329,7 +356,7 @@ constructor(
         val result = call(post("auth/two-step/verify", body))
         val tokens = result["tokens"] as? JsonObject ?: throw ApiException(ApiError.Unknown)
         val left = (result["recoveryCodesLeft"] as? JsonPrimitive)?.intOrNull
-        return TwoStepVerified(pendingFrom(tokens), left)
+        return TwoStepVerified(pendingFrom(tokens, challenge.viaGoogle), left, result.flag("googleLinked"))
     }
 
     /** `me.confirm` with one factor; returns when the confirmation lasts until. */
@@ -412,6 +439,100 @@ constructor(
         tokenStore.save(pending.session)
         pending.deviceToken?.let { tokenStore.saveDeviceToken(pending.me.email, it) }
         tokenStore.saveLastEmail(pending.me.email)
+        if (pending.viaGoogle) tokenStore.setUsedGoogleBefore(true)
+    }
+
+    /** A one-time nonce for a Google ID token; sign-in and sign-up use the public route, link and confirm the signed-in one. */
+    suspend fun googleNonce(intent: GoogleIntent): String {
+        val path = if (intent == GoogleIntent.SignIn || intent == GoogleIntent.SignUp) "auth/google/nonce" else "me/google/nonce"
+        val nonce = call(post(path, buildJsonObject { put("intent", intent.wire) })).strOrNull("nonce")
+        if (nonce.isNullOrBlank()) throw ApiException(ApiError.Unknown)
+        return nonce
+    }
+
+    /** Signs in (or starts a sign-up) with a Google ID token; nothing is stored until [commitSignIn]. */
+    suspend fun googleAndroid(
+        idToken: String,
+        invitationToken: String? = null,
+    ): GoogleSignInOutcome {
+        val body =
+            buildJsonObject {
+                put("idToken", idToken)
+                if (invitationToken != null) put("invitationToken", invitationToken)
+                put("tokenDelivery", "body")
+                put("deviceModel", Build.MODEL.take(MODEL_MAX))
+                // The account isn't known yet: the last signed-in email's device token is offered.
+                tokenStore.lastEmail()?.let { email -> tokenStore.deviceTokenFor(email) }?.let { put("deviceToken", it) }
+            }
+        val result = call(post("auth/google/android", body))
+        return when (result.strOrNull("status")) {
+            "signed_in" -> {
+                val tokens = result["tokens"] as? JsonObject ?: throw ApiException(ApiError.Unknown)
+                GoogleSignInOutcome.Ready(pendingFrom(tokens, viaGoogle = true), result.flag("googleLinked"))
+            }
+
+            "two_step_required" ->
+                GoogleSignInOutcome.TwoStepRequired(result.str("challengeToken"), parseInstant(result.str("expiresAt")))
+
+            "sign_up" ->
+                GoogleSignInOutcome.SignUp(result.str("signUpTicket"), result.str("googleEmail"), result.strOrNull("suggestedName"))
+
+            else -> throw ApiException(ApiError.Unknown)
+        }
+    }
+
+    /** Links or confirms with a Google ID token for the signed-in user. */
+    suspend fun meGoogleAndroid(idToken: String): MeGoogleOutcome {
+        val result = call(post("me/google/android", buildJsonObject { put("idToken", idToken) }))
+        return when (result.strOrNull("status")) {
+            "linked" -> MeGoogleOutcome.Linked
+            "confirmed" -> MeGoogleOutcome.Confirmed(parseInstant(result.str("confirmedUntil")))
+            else -> throw ApiException(ApiError.Unknown)
+        }
+    }
+
+    suspend fun disconnectGoogle() {
+        postEmpty("me/google/disconnect")
+    }
+
+    suspend fun addPassword(newPassword: String) {
+        call(post("me/password/add", buildJsonObject { put("newPassword", newPassword) }), readBody = false)
+    }
+
+    /** As [acceptInvitation], with the Google sign-up ticket in place of a password. */
+    suspend fun acceptInvitationWithGoogle(
+        token: String,
+        email: String,
+        displayName: String,
+        locale: String,
+        timeZone: String,
+        baseCurrency: String,
+        ticket: String,
+    ): PendingSignIn? {
+        val body =
+            buildJsonObject {
+                put("token", token)
+                put("displayName", displayName)
+                put("locale", locale)
+                put("timeZone", timeZone)
+                put("baseCurrency", baseCurrency)
+                put(
+                    "method",
+                    buildJsonObject {
+                        put("kind", "google")
+                        put("ticket", ticket)
+                    },
+                )
+                put("tokenDelivery", "body")
+                put("deviceModel", Build.MODEL.take(MODEL_MAX))
+            }
+        val result = call(post("invitations/accept", body))
+        val tokens = result["tokens"] as? JsonObject ?: throw ApiException(ApiError.Unknown)
+        return try {
+            pendingFrom(tokens, viaGoogle = true)
+        } catch (_: ApiException) {
+            null
+        }
     }
 
     /** Ends a sign-in that won't be stored; a failure is ignored. */

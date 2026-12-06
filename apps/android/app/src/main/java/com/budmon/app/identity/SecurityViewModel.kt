@@ -1,7 +1,9 @@
 // F-214 (S-4, A-101): the two-step actions on Sign-in & security. Scoped to the settings/security
-// back-stack entry; the codes live only in this view model's memory.
+// back-stack entry; the codes live only in this view model's memory. S-6 adds Add a password and
+// the Google connect and disconnect.
 package com.budmon.app.identity
 
+import android.app.Activity
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +14,8 @@ import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.google.GoogleCredentialClient
+import com.budmon.app.identity.google.GoogleCredentialResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -44,9 +48,27 @@ data class ChangePasswordFormState(
     override fun toString(): String = "ChangePasswordFormState(signOutOthers=$signOutOthers, busy=$busy)"
 }
 
+/** The add-password sheet; [password] is what is being typed. */
+data class AddPasswordFormState(
+    val password: String = "",
+    @StringRes val error: Int? = null,
+    val formError: UiText? = null,
+    val busy: Boolean = false,
+) {
+    override fun toString(): String = "AddPasswordFormState(busy=$busy)"
+}
+
+data class DisconnectGoogleState(
+    val formError: UiText? = null,
+    val busy: Boolean = false,
+)
+
 data class SecurityState(
     val turnOff: TurnOffFormState? = null,
     val changePassword: ChangePasswordFormState? = null,
+    val addPassword: AddPasswordFormState? = null,
+    val disconnectGoogle: DisconnectGoogleState? = null,
+    val googleBusy: Boolean = false,
     val opening: Boolean = false,
     val newCodes: List<String>? = null,
     val acknowledged: Boolean = false,
@@ -63,6 +85,7 @@ class SecurityViewModel
     constructor(
         private val repository: AuthRepository,
         private val confirmation: ConfirmationCoordinator,
+        private val google: GoogleCredentialClient = GoogleCredentialClient.Unavailable,
     ) : ViewModel() {
         var state by mutableStateOf(SecurityState())
             private set
@@ -227,7 +250,7 @@ class SecurityViewModel
 
         /** J-17: a fresh `me`, the step-up if it lapsed, then the change-password sheet. */
         fun openChangePassword(onMeUpdated: (Me) -> Unit) {
-            if (state.opening || state.changePassword != null) return
+            if (sheetShowing()) return
             state = state.copy(opening = true)
             viewModelScope.launch {
                 try {
@@ -246,6 +269,209 @@ class SecurityViewModel
                     state = state.copy(message = IdentityErrorMessages.forError(error, Operation.Read))
                 } finally {
                     state = state.copy(opening = false)
+                }
+            }
+        }
+
+        val googleAvailable: Boolean get() = google.isAvailable
+
+        /** A sheet or dialog is open, or one is opening. */
+        private fun sheetShowing(): Boolean =
+            state.opening || state.changePassword != null || state.addPassword != null || state.disconnectGoogle != null
+
+        private fun readMessage(e: Exception): UiText =
+            IdentityErrorMessages.forError((e as? ApiException)?.error ?: ApiError.Unknown, Operation.Read)
+
+        /** J-18: a fresh `me`, the step-up (Google for a Google-only user), then the add-password sheet. */
+        fun openAddPassword(onMeUpdated: (Me) -> Unit) {
+            if (sheetShowing()) return
+            state = state.copy(opening = true)
+            viewModelScope.launch {
+                try {
+                    val me = repository.getMe()
+                    onMeUpdated(me)
+                    if (me.hasPassword) return@launch
+                    if (me.confirmedUntil == null) {
+                        val factor = if (me.twoStepEnabled) ConfirmFactor.TwoStep else ConfirmFactor.Google
+                        if (!confirmation.requestConfirmation(factor)) return@launch
+                    }
+                    state = state.copy(addPassword = AddPasswordFormState())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    state = state.copy(message = readMessage(e))
+                } finally {
+                    state = state.copy(opening = false)
+                }
+            }
+        }
+
+        fun dismissAddPassword() {
+            if (state.addPassword?.busy == true) return
+            state = state.copy(addPassword = null)
+        }
+
+        fun onAddPasswordChange(value: String) {
+            val form = state.addPassword ?: return
+            state = state.copy(addPassword = form.copy(password = value, error = null, formError = null))
+        }
+
+        fun submitAddPassword(onMeUpdated: (Me) -> Unit) {
+            val form = state.addPassword ?: return
+            if (form.busy) return
+            val length = form.password.codePointCount(0, form.password.length)
+            val tooShort = length < MIN_PASSWORD
+            if (tooShort || length > MAX_PASSWORD) {
+                state =
+                    state.copy(
+                        addPassword =
+                            form.copy(
+                                error = if (tooShort) R.string.password_too_short else R.string.password_too_long,
+                                formError = null,
+                            ),
+                    )
+                return
+            }
+            state = state.copy(addPassword = form.copy(busy = true, error = null, formError = null))
+            viewModelScope.launch {
+                try {
+                    val sent = confirmation.withConfirmation { repository.addPassword(form.password) }
+                    if (sent != null) {
+                        state = state.copy(addPassword = null, message = UiText(R.string.password_added))
+                        refresh(onMeUpdated)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failAddPassword(e, onMeUpdated)
+                } finally {
+                    state.addPassword?.let { state = state.copy(addPassword = it.copy(busy = false)) }
+                }
+            }
+        }
+
+        private fun failAddPassword(
+            e: Exception,
+            onMeUpdated: (Me) -> Unit,
+        ) {
+            val form = state.addPassword ?: return
+            val error = (e as? ApiException)?.error ?: ApiError.Unknown
+            val key = (error as? ApiError.Defined)?.key
+            val tooWeak =
+                if (key == "PASSWORD_TOO_WEAK") {
+                    when ((error as ApiError.Defined).data?.get("reason")?.let { (it as? JsonPrimitive)?.content }) {
+                        "too_short" -> R.string.password_too_short
+                        "too_long" -> R.string.password_too_long
+                        "common" -> R.string.password_common
+                        "contains_email" -> R.string.password_contains_email
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+            state =
+                when {
+                    tooWeak != null -> state.copy(addPassword = form.copy(error = tooWeak))
+                    key == "PASSWORD_ALREADY_SET" -> {
+                        refresh(onMeUpdated)
+                        state.copy(addPassword = null)
+                    }
+                    else -> state.copy(addPassword = form.copy(formError = IdentityErrorMessages.forError(error, Operation.Mutation)))
+                }
+        }
+
+        /** J-19: the link nonce (step-up first), then the Google sheet, then the link. */
+        fun connectGoogle(
+            activity: Activity,
+            onMeUpdated: (Me) -> Unit,
+        ) {
+            if (state.googleBusy || sheetShowing() || !googleAvailable) return
+            state = state.copy(googleBusy = true)
+            viewModelScope.launch {
+                try {
+                    val nonce = confirmation.withConfirmation { repository.googleNonce(GoogleIntent.Link) } ?: return@launch
+                    when (val result = google.signIn(activity, nonce, false)) {
+                        is GoogleCredentialResult.Token ->
+                            when (repository.meGoogleAndroid(result.idToken)) {
+                                MeGoogleOutcome.Linked -> {
+                                    state = state.copy(message = UiText(R.string.google_connected))
+                                    refresh(onMeUpdated)
+                                }
+
+                                is MeGoogleOutcome.Confirmed -> refresh(onMeUpdated)
+                            }
+
+                        GoogleCredentialResult.Cancelled -> state = state.copy(message = UiText(R.string.google_cancelled))
+
+                        GoogleCredentialResult.NoAccount, GoogleCredentialResult.Failed ->
+                            state = state.copy(message = UiText(R.string.error_google_signin_failed))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val error = (e as? ApiException)?.error ?: ApiError.Unknown
+                    state = state.copy(message = IdentityErrorMessages.forError(error, Operation.Mutation))
+                } finally {
+                    state = state.copy(googleBusy = false)
+                }
+            }
+        }
+
+        /** J-20: a fresh `me`, the step-up, then the confirmation dialog. */
+        fun openDisconnectGoogle(onMeUpdated: (Me) -> Unit) {
+            if (sheetShowing()) return
+            state = state.copy(opening = true)
+            viewModelScope.launch {
+                try {
+                    val me = repository.getMe()
+                    onMeUpdated(me)
+                    if (me.googleEmail == null || !me.hasPassword) return@launch
+                    if (me.confirmedUntil == null) {
+                        val factor = if (me.twoStepEnabled) ConfirmFactor.TwoStep else ConfirmFactor.Password
+                        if (!confirmation.requestConfirmation(factor)) return@launch
+                    }
+                    state = state.copy(disconnectGoogle = DisconnectGoogleState())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    state = state.copy(message = readMessage(e))
+                } finally {
+                    state = state.copy(opening = false)
+                }
+            }
+        }
+
+        fun dismissDisconnectGoogle() {
+            if (state.disconnectGoogle?.busy == true) return
+            state = state.copy(disconnectGoogle = null)
+        }
+
+        fun confirmDisconnectGoogle(onMeUpdated: (Me) -> Unit) {
+            val form = state.disconnectGoogle ?: return
+            if (form.busy) return
+            state = state.copy(disconnectGoogle = form.copy(busy = true, formError = null))
+            viewModelScope.launch {
+                try {
+                    val sent = confirmation.withConfirmation { repository.disconnectGoogle() }
+                    if (sent != null) {
+                        state = state.copy(disconnectGoogle = null, message = UiText(R.string.google_disconnected))
+                        refresh(onMeUpdated)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val error = (e as? ApiException)?.error ?: ApiError.Unknown
+                    val key = (error as? ApiError.Defined)?.key
+                    if (key == "NOT_FOUND" || key == "PASSWORD_REQUIRED") {
+                        state = state.copy(disconnectGoogle = null)
+                        refresh(onMeUpdated)
+                    } else {
+                        state.disconnectGoogle?.let {
+                            state = state.copy(disconnectGoogle = it.copy(formError = IdentityErrorMessages.forError(error, Operation.Mutation)))
+                        }
+                    }
+                } finally {
+                    state.disconnectGoogle?.let { state = state.copy(disconnectGoogle = it.copy(busy = false)) }
                 }
             }
         }

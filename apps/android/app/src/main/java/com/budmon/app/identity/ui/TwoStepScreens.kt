@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,10 +77,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.budmon.app.R
+import com.budmon.app.identity.AddPasswordFormState
 import com.budmon.app.identity.ChangePasswordFormState
 import com.budmon.app.identity.ConfirmFactor
 import com.budmon.app.identity.ConfirmFormState
 import com.budmon.app.identity.ConfirmationCoordinator
+import com.budmon.app.identity.DisconnectGoogleState
 import com.budmon.app.identity.Me
 import com.budmon.app.identity.SecurityViewModel
 import com.budmon.app.identity.SetupStep
@@ -222,6 +225,7 @@ fun ConfirmItsYouSheet(
     onToggleRecovery: () -> Unit,
     onSubmit: () -> Unit,
     onCancel: () -> Unit,
+    onGoogle: () -> Unit = {},
 ) {
     val focus = rememberFieldFocus(form.error, form.useRecovery)
     // A stable lambda: the saved state is keyed on it, and a new one would re-create the sheet.
@@ -255,7 +259,7 @@ fun ConfirmItsYouSheet(
                     keyboardActions = KeyboardActions(onDone = { onSubmit() }),
                     readOnly = form.busy,
                 )
-            } else {
+            } else if (factor == ConfirmFactor.TwoStep) {
                 AppTextField(
                     value = form.value,
                     onValueChange = onValueChange,
@@ -274,7 +278,11 @@ fun ConfirmItsYouSheet(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                AppButton(stringResource(R.string.confirm_submit), onSubmit, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                if (factor == ConfirmFactor.Google) {
+                    AppButton(stringResource(R.string.signin_google), onGoogle, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                } else {
+                    AppButton(stringResource(R.string.confirm_submit), onSubmit, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                }
                 AppButton(
                     stringResource(R.string.confirm_cancel),
                     onCancel,
@@ -292,6 +300,7 @@ fun ConfirmItsYouSheet(
 fun ConfirmItsYouHost(coordinator: ConfirmationCoordinator) {
     val factor by coordinator.request.collectAsState()
     val form by coordinator.form.collectAsState()
+    val activity = LocalActivity.current
     factor?.let {
         ConfirmItsYouSheet(
             factor = it,
@@ -300,6 +309,7 @@ fun ConfirmItsYouHost(coordinator: ConfirmationCoordinator) {
             onToggleRecovery = coordinator::toggleRecovery,
             onSubmit = { coordinator.submit() },
             onCancel = coordinator::cancel,
+            onGoogle = { activity?.let(coordinator::submitGoogle) },
         )
     }
 }
@@ -535,6 +545,11 @@ fun SecurityScreen(
     onCreateCodes: () -> Unit,
     modifier: Modifier = Modifier,
     onChangePassword: () -> Unit = {},
+    onAddPassword: () -> Unit = {},
+    onConnectGoogle: () -> Unit = {},
+    onDisconnectGoogle: () -> Unit = {},
+    showConnectGoogle: Boolean = false,
+    googleBusy: Boolean = false,
 ) {
     Page(modifier) {
         Heading(stringResource(R.string.password_title))
@@ -543,6 +558,23 @@ fun SecurityScreen(
             AppButton(stringResource(R.string.password_change), onChangePassword, variant = AppButtonVariant.Secondary)
         } else {
             Text(stringResource(R.string.password_none))
+            AppButton(stringResource(R.string.password_add), onAddPassword, variant = AppButtonVariant.Secondary)
+        }
+        Heading(stringResource(R.string.google_section))
+        val googleEmail = me.googleEmail
+        if (googleEmail != null) {
+            Text(stringResource(R.string.google_connected_as, isolated(googleEmail)))
+            if (me.hasPassword) {
+                AppButton(stringResource(R.string.google_disconnect), onDisconnectGoogle, variant = AppButtonVariant.Secondary)
+            } else {
+                Text(stringResource(R.string.google_need_password))
+                AppButton(stringResource(R.string.password_add), onAddPassword, variant = AppButtonVariant.Secondary)
+            }
+        } else {
+            Text(stringResource(R.string.google_not_connected))
+            if (showConnectGoogle) {
+                AppButton(stringResource(R.string.google_connect), onConnectGoogle, variant = AppButtonVariant.Secondary, busy = googleBusy)
+            }
         }
         Heading(stringResource(R.string.twostep_title))
         Text(stringResource(if (me.twoStepEnabled) R.string.twostep_status_on else R.string.twostep_status_off))
@@ -636,6 +668,102 @@ fun ChangePasswordSheet(
     }
 }
 
+/** Add a password (J-18): like the change sheet, without the sign-out option. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddPasswordSheet(
+    form: AddPasswordFormState,
+    onPasswordChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val focus = rememberFieldFocus()
+    // A stable lambda: the saved state is keyed on it, and a new one would re-create the sheet.
+    val busy = rememberUpdatedState(form.busy)
+    val confirmChange = remember { { value: SheetValue -> value != SheetValue.Hidden || !busy.value } }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = confirmChange)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !form.busy),
+    ) {
+        // Back is swallowed while the request is in flight.
+        BackHandler(enabled = form.busy) {}
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Heading(stringResource(R.string.password_add))
+            AppPasswordField(
+                value = form.password,
+                onValueChange = onPasswordChange,
+                label = stringResource(R.string.password_new),
+                hint = stringResource(R.string.setup_password_hint),
+                error = form.error?.let { stringResource(it) },
+                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                readOnly = form.busy,
+                contentType = ContentType.NewPassword,
+                fieldModifier = Modifier.focusRequester(focus),
+            )
+            form.formError?.let {
+                Text(
+                    uiString(it),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AppButton(stringResource(R.string.password_save), onSave, modifier = Modifier.fillMaxWidth(), busy = form.busy)
+                AppButton(
+                    stringResource(R.string.confirm_cancel),
+                    onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = AppButtonVariant.Secondary,
+                    enabled = !form.busy,
+                )
+            }
+        }
+    }
+}
+
+/** "Disconnect Google?": confirms, with the failure (if any) under the text. */
+@Composable
+fun DisconnectGoogleDialog(
+    state: DisconnectGoogleState,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) onDismiss() },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.google_disconnect_confirm))
+                state.formError?.let {
+                    Text(
+                        uiString(it),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (!state.busy) onConfirm() }) {
+                if (state.busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.google_disconnect))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !state.busy) { Text(stringResource(R.string.confirm_cancel)) }
+        },
+    )
+}
+
 /** "Turn off two-step verification?": a code or recovery code, sent with the request itself. */
 @Composable
 fun TurnOffTwoStepDialog(
@@ -693,6 +821,7 @@ fun SecurityRoute(
     startNewCodes: Boolean = false,
 ) {
     val state = viewModel.state
+    val activity = LocalActivity.current
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -737,7 +866,27 @@ fun SecurityRoute(
                     onReplace = onReplace,
                     onCreateCodes = { viewModel.createNewCodes(onMeUpdated) },
                     onChangePassword = { viewModel.openChangePassword(onMeUpdated) },
+                    onAddPassword = { viewModel.openAddPassword(onMeUpdated) },
+                    onConnectGoogle = { activity?.let { viewModel.connectGoogle(it, onMeUpdated) } },
+                    onDisconnectGoogle = { viewModel.openDisconnectGoogle(onMeUpdated) },
+                    showConnectGoogle = viewModel.googleAvailable,
+                    googleBusy = state.googleBusy,
                 )
+                state.addPassword?.let { form ->
+                    AddPasswordSheet(
+                        form = form,
+                        onPasswordChange = viewModel::onAddPasswordChange,
+                        onSave = { viewModel.submitAddPassword(onMeUpdated) },
+                        onDismiss = viewModel::dismissAddPassword,
+                    )
+                }
+                state.disconnectGoogle?.let { google ->
+                    DisconnectGoogleDialog(
+                        state = google,
+                        onConfirm = { viewModel.confirmDisconnectGoogle(onMeUpdated) },
+                        onDismiss = viewModel::dismissDisconnectGoogle,
+                    )
+                }
                 state.changePassword?.let { form ->
                     ChangePasswordSheet(
                         form = form,

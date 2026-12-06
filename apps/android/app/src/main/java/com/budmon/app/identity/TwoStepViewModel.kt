@@ -12,6 +12,7 @@ import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.google.GoogleLinkedNotice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -40,6 +41,7 @@ class TwoStepViewModel
         private val repository: AuthRepository,
         private val guard: OutboxOwnerGuard,
         private val notice: RecoveryCodesNotice,
+        private val linkedNotice: GoogleLinkedNotice = GoogleLinkedNotice(),
     ) : ViewModel() {
         var form by mutableStateOf(TwoStepFormState())
             private set
@@ -48,6 +50,7 @@ class TwoStepViewModel
         private var pending: PendingSignIn? = null
         private var ownerBusy = false
         private var recoveryLeft: Int? = null
+        private var googleLinked = false
 
         /** Begins a challenge; any earlier one and the form are dropped. */
         fun start(challenge: TwoStepChallenge) {
@@ -92,6 +95,7 @@ class TwoStepViewModel
                 try {
                     val verified = repository.verifyTwoStep(current, if (recovery) null else normal, if (recovery) normal else null)
                     recoveryLeft = verified.recoveryCodesLeft
+                    googleLinked = verified.googleLinked
                     decide(verified.pending, guard.complete(verified.pending), current, savePassword, onSignedIn)
                 } catch (e: CancellationException) {
                     throw e
@@ -167,6 +171,8 @@ class TwoStepViewModel
                     // No credential provider, or the user declined.
                 }
             }
+            if (googleLinked) linkedNotice.post()
+            googleLinked = false
             recoveryLeft?.let(notice::post)
             recoveryLeft = null
             onSignedIn(signedIn.me)

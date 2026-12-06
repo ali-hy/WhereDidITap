@@ -1,6 +1,8 @@
-// F-208 (S-3): the sign-in form's state and the password sign-in; S-4 hands a second step on.
+// F-208 (S-3): the sign-in form's state and the password sign-in; S-4 hands a second step on;
+// S-6 adds Google sign-in and one-tap.
 package com.budmon.app.identity
 
+import android.app.Activity
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +13,10 @@ import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.google.GoogleCredentialClient
+import com.budmon.app.identity.google.GoogleCredentialResult
+import com.budmon.app.identity.google.GoogleLinkedNotice
+import com.budmon.app.identity.google.OneTapGate
 import com.budmon.app.identity.store.TokenStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -36,11 +42,19 @@ class SignInViewModel
         private val repository: AuthRepository,
         private val guard: OutboxOwnerGuard,
         private val tokenStore: TokenStore,
+        private val google: GoogleCredentialClient = GoogleCredentialClient.Unavailable,
+        private val oneTap: OneTapGate = OneTapGate(),
+        private val linkedNotice: GoogleLinkedNotice = GoogleLinkedNotice(),
     ) : ViewModel() {
         var form by mutableStateOf(SignInFormState())
             private set
 
         private var pending: PendingSignIn? = null
+
+        /** Whether the held Google sign-in linked the account (shown once it completes). */
+        private var pendingGoogleLinked = false
+
+        val googleAvailable: Boolean get() = google.isAvailable
 
         init {
             viewModelScope.launch {
@@ -98,6 +112,100 @@ class SignInViewModel
             }
         }
 
+        /** The button: the full Google sheet. */
+        fun continueWithGoogle(
+            activity: Activity,
+            isOnline: Boolean,
+            onSignedIn: (Me) -> Unit,
+            onTwoStep: (TwoStepChallenge) -> Unit,
+        ) {
+            if (form.busy || !googleAvailable) return
+            if (!isOnline) {
+                form = form.copy(formError = UiText(R.string.signin_offline))
+                return
+            }
+            viewModelScope.launch { runGoogle(activity, false, onSignedIn, onTwoStep) }
+        }
+
+        /** One-tap, once per process, for someone who has used Google here; failures show nothing. */
+        fun maybeOneTap(
+            activity: Activity,
+            isOnline: Boolean,
+            onSignedIn: (Me) -> Unit,
+            onTwoStep: (TwoStepChallenge) -> Unit,
+        ) {
+            if (!oneTap.tryConsume()) return
+            if (!googleAvailable || !isOnline || form.busy) return
+            viewModelScope.launch {
+                if (!tokenStore.usedGoogleBefore() || form.busy) return@launch
+                runGoogle(activity, true, onSignedIn, onTwoStep)
+            }
+        }
+
+        private suspend fun runGoogle(
+            activity: Activity,
+            quiet: Boolean,
+            onSignedIn: (Me) -> Unit,
+            onTwoStep: (TwoStepChallenge) -> Unit,
+        ) {
+            form = form.copy(busy = true, formError = if (quiet) form.formError else null)
+            try {
+                val nonce =
+                    try {
+                        repository.googleNonce(GoogleIntent.SignIn)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (quiet) return
+                        throw e
+                    }
+                when (val result = google.signIn(activity, nonce, quiet)) {
+                    is GoogleCredentialResult.Token -> {
+                        form = form.copy(formError = null)
+                        afterGoogle(repository.googleAndroid(result.idToken), onSignedIn, onTwoStep)
+                    }
+
+                    GoogleCredentialResult.Cancelled -> if (!quiet) form = form.copy(formError = UiText(R.string.google_cancelled))
+
+                    GoogleCredentialResult.NoAccount, GoogleCredentialResult.Failed ->
+                        if (!quiet) form = form.copy(formError = UiText(R.string.error_google_signin_failed))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                form = form.copy(formError = readError(e))
+            } finally {
+                form = form.copy(busy = false)
+            }
+        }
+
+        private suspend fun afterGoogle(
+            outcome: GoogleSignInOutcome,
+            onSignedIn: (Me) -> Unit,
+            onTwoStep: (TwoStepChallenge) -> Unit,
+        ) {
+            when (outcome) {
+                is GoogleSignInOutcome.Ready -> {
+                    pendingGoogleLinked = outcome.googleLinked
+                    decide(outcome.pending, guard.complete(outcome.pending), { _, _ -> }, onSignedIn)
+                }
+
+                is GoogleSignInOutcome.TwoStepRequired ->
+                    onTwoStep(
+                        TwoStepChallenge(
+                            outcome.challengeToken,
+                            outcome.expiresAt,
+                            tokenStore.lastEmail() ?: "",
+                            null,
+                            viaGoogle = true,
+                        ),
+                    )
+
+                // A sign-in nonce can't sign up.
+                is GoogleSignInOutcome.SignUp -> form = form.copy(formError = readError(ApiException(ApiError.Unknown)))
+            }
+        }
+
         private suspend fun decide(
             signedIn: PendingSignIn,
             decision: OwnerDecision,
@@ -123,12 +231,18 @@ class SignInViewModel
             val password = form.password
             pending = null
             form = form.copy(password = "", ownerDialog = null)
-            try {
-                savePassword(email, password)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // No credential provider, or the user declined.
+            if (signedIn.viaGoogle) {
+                // A Google sign-in has no password to save.
+                if (pendingGoogleLinked) linkedNotice.post()
+                pendingGoogleLinked = false
+            } else {
+                try {
+                    savePassword(email, password)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // No credential provider, or the user declined.
+                }
             }
             onSignedIn(signedIn.me)
         }

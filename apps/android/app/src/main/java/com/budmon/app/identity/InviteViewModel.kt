@@ -1,6 +1,7 @@
-// F-212: the invitation flow's state, from the preview to the new account (password path).
+// F-212: the invitation flow's state, from the preview to the new account (password or Google).
 package com.budmon.app.identity
 
+import android.app.Activity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,8 @@ import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.google.GoogleCredentialClient
+import com.budmon.app.identity.google.GoogleCredentialResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -63,6 +66,7 @@ class InviteViewModel
 constructor(
     private val repository: AuthRepository,
     private val guard: OutboxOwnerGuard,
+    private val google: GoogleCredentialClient = GoogleCredentialClient.Unavailable,
 ) : ViewModel() {
     var state by mutableStateOf<InviteState>(InviteState.Checking)
         private set
@@ -92,6 +96,15 @@ constructor(
         private set
 
     private var pendingSignIn: PendingSignIn? = null
+
+    /** The Google sign-up ticket, in memory only. */
+    private var ticket: String? = null
+
+    val googleAvailable: Boolean get() = google.isAvailable
+
+    /** The Google account's email while set-up is in Google mode. */
+    var googleEmail by mutableStateOf<String?>(null)
+        private set
 
     private var token: String? = null
     private var preview: InvitationPreview? = null
@@ -124,6 +137,7 @@ constructor(
     /** Back from set-up to the join screen. */
     fun backToJoin() {
         val p = preview ?: return
+        clearTicket()
         formError = null
         state = InviteState.Join(p)
     }
@@ -142,9 +156,67 @@ constructor(
         }
     }
 
+    private fun clearTicket() {
+        ticket = null
+        googleEmail = null
+    }
+
+    /** Continue with Google from Join: a sign-up ticket takes the person to set-up without a password. */
+    fun continueWithGoogle(activity: Activity) {
+        val current = token ?: return
+        val p = preview ?: return
+        if (state !is InviteState.Join || busy || !googleAvailable) return
+        busy = true
+        formError = null
+        viewModelScope.launch {
+            try {
+                val nonce = repository.googleNonce(GoogleIntent.SignUp)
+                when (val result = google.signIn(activity, nonce, false)) {
+                    is GoogleCredentialResult.Token -> afterGoogle(repository.googleAndroid(result.idToken, current), p)
+                    GoogleCredentialResult.Cancelled -> formError = UiText(R.string.google_cancelled)
+                    GoogleCredentialResult.NoAccount, GoogleCredentialResult.Failed ->
+                        formError = UiText(R.string.error_google_signin_failed)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = (e as? ApiException)?.error ?: ApiError.Unknown
+                if (error is ApiError.Defined && error.key.startsWith("INVITATION_")) {
+                    state = problemState(error)
+                } else {
+                    formError = IdentityErrorMessages.forError(error, Operation.Create)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun afterGoogle(
+        outcome: GoogleSignInOutcome,
+        p: InvitationPreview,
+    ) {
+        when (outcome) {
+            is GoogleSignInOutcome.SignUp -> {
+                val options = repository.signUpOptions()
+                if (currency == null) currency = defaultCurrency(options.currencies)
+                if (language == null) language = defaultLanguage(options.locales)
+                if (name.isBlank()) name = outcome.suggestedName.orEmpty().trim()
+                ticket = outcome.ticket
+                googleEmail = outcome.googleEmail
+                state = InviteState.SetUp(p, options)
+            }
+
+            // A sign-up nonce never signs in.
+            is GoogleSignInOutcome.Ready, is GoogleSignInOutcome.TwoStepRequired ->
+                formError = IdentityErrorMessages.forError(ApiError.Unknown, Operation.Create)
+        }
+    }
+
     fun usePassword() {
         val p = preview ?: return
         if (busy) return
+        clearTicket()
         busy = true
         viewModelScope.launch {
             try {
@@ -204,6 +276,7 @@ constructor(
     }
 
     private fun validate(): Boolean {
+        val googleMode = ticket != null
         val nameLength = name.trim().codePointCount(0, name.trim().length)
         nameError =
             when {
@@ -214,6 +287,7 @@ constructor(
         val passwordLength = password.codePointCount(0, password.length)
         passwordError =
             when {
+                googleMode -> null
                 passwordLength < MIN_PASSWORD -> R.string.password_too_short
                 passwordLength > MAX_PASSWORD -> R.string.password_too_long
                 else -> null
@@ -231,16 +305,29 @@ constructor(
         busy = true
         viewModelScope.launch {
             try {
+                val held = ticket
                 val created =
-                    repository.acceptInvitation(
-                        token = current,
-                        email = preview?.email.orEmpty(),
-                        displayName = name.trim(),
-                        locale = language ?: "en",
-                        timeZone = timeZone ?: ZoneId.systemDefault().id,
-                        baseCurrency = currency ?: "USD",
-                        password = password,
-                    )
+                    if (held != null) {
+                        repository.acceptInvitationWithGoogle(
+                            token = current,
+                            email = preview?.email.orEmpty(),
+                            displayName = name.trim(),
+                            locale = language ?: "en",
+                            timeZone = timeZone ?: ZoneId.systemDefault().id,
+                            baseCurrency = currency ?: "USD",
+                            ticket = held,
+                        )
+                    } else {
+                        repository.acceptInvitation(
+                            token = current,
+                            email = preview?.email.orEmpty(),
+                            displayName = name.trim(),
+                            locale = language ?: "en",
+                            timeZone = timeZone ?: ZoneId.systemDefault().id,
+                            baseCurrency = currency ?: "USD",
+                            password = password,
+                        )
+                    }
                 password = ""
                 if (created == null) {
                     accountReady()
@@ -317,6 +404,14 @@ constructor(
         state = InviteState.Problem(InviteProblem.Used(recent = true), preview?.inviterName, preview?.origin)
     }
 
+    /** Back to Join with [message]; the Google ticket is gone. */
+    private fun backToJoinWith(message: UiText) {
+        val p = preview
+        clearTicket()
+        if (p != null) state = InviteState.Join(p)
+        formError = message
+    }
+
     private fun fail(error: ApiError) {
         if (error is ApiError.Defined) {
             when (error.key) {
@@ -355,6 +450,16 @@ constructor(
                         mapped = true
                     }
                     if (mapped) return
+                }
+
+                "SIGNUP_TICKET_INVALID" -> {
+                    backToJoinWith(UiText(R.string.setup_ticket_expired))
+                    return
+                }
+
+                "GOOGLE_ACCOUNT_IN_USE", "GOOGLE_ACCOUNT_NOT_ALLOWED" -> {
+                    backToJoinWith(IdentityErrorMessages.forError(error, Operation.Create))
+                    return
                 }
 
                 "USER_CAP_REACHED" -> {

@@ -1,12 +1,15 @@
 // F-216 (S-4): step-up. `withConfirmation` runs an action; when the server asks for confirmation it
-// shows the sheet, waits for the person, and runs the action once more.
+// shows the sheet, waits for the person, and runs the action once more. S-6 adds the Google factor.
 package com.budmon.app.identity
 
+import android.app.Activity
 import androidx.annotation.StringRes
 import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
 import com.budmon.app.core.network.ApiError
+import com.budmon.app.identity.google.GoogleCredentialClient
+import com.budmon.app.identity.google.GoogleCredentialResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -36,8 +39,14 @@ class ConfirmationCoordinator
     @Inject
     constructor(
         private val repository: AuthRepository,
+        private val google: GoogleCredentialClient = GoogleCredentialClient.Unavailable,
     ) {
-        private class Submission(val password: String?, val code: String?, val recoveryCode: String?)
+        private class Submission(
+            val password: String?,
+            val code: String?,
+            val recoveryCode: String?,
+            val activity: Activity? = null,
+        )
 
         private val mutableRequest = MutableStateFlow<ConfirmFactor?>(null)
 
@@ -67,8 +76,6 @@ class ConfirmationCoordinator
 
         /** Opens the sheet for [factor] with no failing call; true once confirmed (S-5, J-17). */
         suspend fun requestConfirmation(factor: ConfirmFactor): Boolean {
-            // The Google factor arrives with S-6.
-            if (factor == ConfirmFactor.Google) return false
             return ask(factor)
         }
 
@@ -77,7 +84,7 @@ class ConfirmationCoordinator
             return when ((error.data?.get("factor") as? JsonPrimitive)?.content) {
                 "password" -> ConfirmFactor.Password
                 "two_step" -> ConfirmFactor.TwoStep
-                // Google arrives with S-6.
+                "google" -> ConfirmFactor.Google
                 else -> null
             }
         }
@@ -123,8 +130,12 @@ class ConfirmationCoordinator
                     } ?: return false
                 mutableForm.value = mutableForm.value.copy(busy = true, error = null, formError = null)
                 try {
-                    repository.confirm(next.password, next.code, next.recoveryCode)
-                    return true
+                    if (next.activity != null) {
+                        if (confirmWithGoogle(next.activity)) return true
+                    } else {
+                        repository.confirm(next.password, next.code, next.recoveryCode)
+                        return true
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -133,6 +144,33 @@ class ConfirmationCoordinator
                     mutableForm.value = mutableForm.value.copy(busy = false)
                 }
             }
+        }
+
+        /** True once Google confirmed; otherwise the sheet shows why not (or nothing, when cancelled). */
+        private suspend fun confirmWithGoogle(activity: Activity): Boolean {
+            val nonce = repository.googleNonce(GoogleIntent.Confirm)
+            when (val result = google.signIn(activity, nonce, false)) {
+                is GoogleCredentialResult.Token ->
+                    when (repository.meGoogleAndroid(result.idToken)) {
+                        is MeGoogleOutcome.Confirmed -> return true
+                        // A link isn't a confirmation.
+                        MeGoogleOutcome.Linked ->
+                            mutableForm.value =
+                                mutableForm.value.copy(formError = IdentityErrorMessages.forError(ApiError.Unknown, Operation.Read))
+                    }
+
+                GoogleCredentialResult.Cancelled -> {}
+
+                GoogleCredentialResult.NoAccount, GoogleCredentialResult.Failed ->
+                    mutableForm.value = mutableForm.value.copy(formError = UiText(R.string.error_google_signin_failed))
+            }
+            return false
+        }
+
+        /** Confirms with Google; only while the sheet asks for it and nothing is running. */
+        fun submitGoogle(activity: Activity) {
+            if (mutableRequest.value != ConfirmFactor.Google || mutableForm.value.busy) return
+            send(Submission(null, null, null, activity))
         }
 
         private fun showError(e: Exception, recovery: Boolean) {

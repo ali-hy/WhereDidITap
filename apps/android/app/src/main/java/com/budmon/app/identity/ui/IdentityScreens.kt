@@ -2,6 +2,7 @@
 package com.budmon.app.identity.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,6 +100,7 @@ import com.budmon.app.ui.components.AppPasswordField
 import com.budmon.app.ui.components.AppTextField
 import com.budmon.app.ui.components.Wordmark
 import com.budmon.app.ui.theme.AppColors
+import kotlinx.coroutines.flow.filter
 import java.text.DateFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -157,6 +160,8 @@ fun SignInScreen(
     onPrivacy: () -> Unit,
     modifier: Modifier = Modifier,
     onForgot: () -> Unit = {},
+    showGoogle: Boolean = false,
+    onGoogle: () -> Unit = {},
 ) {
     Page(modifier) {
         Heading(stringResource(R.string.signin_title))
@@ -168,6 +173,10 @@ fun SignInScreen(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
+        }
+        if (showGoogle) {
+            AppButton(stringResource(R.string.signin_google), onGoogle, Modifier.fillMaxWidth(), AppButtonVariant.Secondary, busy = form.busy)
+            Text(stringResource(R.string.signin_or), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
         AppTextField(
             value = form.email,
@@ -280,6 +289,9 @@ fun JoinScreen(
     busy: Boolean,
     onUsePassword: () -> Unit,
     modifier: Modifier = Modifier,
+    showGoogle: Boolean = false,
+    onGoogle: () -> Unit = {},
+    formError: UiText? = null,
 ) {
     Page(modifier) {
         Heading(stringResource(R.string.invite_title))
@@ -296,6 +308,16 @@ fun JoinScreen(
             stringResource(R.string.invite_expires, formatDate(preview.expiresAt)),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        formError?.let {
+            Text(
+                uiString(it),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (showGoogle) {
+            AppButton(stringResource(R.string.signin_google), onGoogle, Modifier.fillMaxWidth(), AppButtonVariant.Secondary, busy = busy)
+        }
         AppButton(
             stringResource(R.string.invite_use_password),
             onUsePassword,
@@ -380,12 +402,19 @@ fun SetUpAccountScreen(
     onSubmit: () -> Unit,
     onPrivacy: () -> Unit,
     modifier: Modifier = Modifier,
+    googleEmail: String? = null,
 ) {
     val locale = Locale.getDefault()
     val zones = remember { ZoneId.getAvailableZoneIds().sorted() }
     Page(modifier) {
         Heading(stringResource(R.string.setup_title))
         Text(isolated(email), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (googleEmail != null && googleEmail.trim().lowercase() != email.trim().lowercase()) {
+            Text(
+                stringResource(R.string.setup_google_as, isolated(googleEmail)),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         form.formError?.let { Text(uiString(it), color = MaterialTheme.colorScheme.error) }
         AppTextField(
             value = form.name,
@@ -393,13 +422,15 @@ fun SetUpAccountScreen(
             label = stringResource(R.string.setup_name),
             error = form.nameError?.let { stringResource(it) },
         )
-        AppPasswordField(
-            value = form.password,
-            onValueChange = onPasswordChange,
-            label = stringResource(R.string.setup_password),
-            hint = stringResource(R.string.setup_password_hint),
-            error = form.passwordError?.let { stringResource(it) },
-        )
+        if (googleEmail == null) {
+            AppPasswordField(
+                value = form.password,
+                onValueChange = onPasswordChange,
+                label = stringResource(R.string.setup_password),
+                hint = stringResource(R.string.setup_password_hint),
+                error = form.passwordError?.let { stringResource(it) },
+            )
+        }
         PickerField(
             label = stringResource(R.string.setup_currency),
             hint = stringResource(R.string.setup_currency_hint),
@@ -452,6 +483,7 @@ fun InviteFlowRoute(
     onSignedUp: (Me) -> Unit,
     onPrivacy: () -> Unit,
 ) {
+    val activity = LocalActivity.current
     // Back on set-up returns to join; elsewhere it leaves the screen.
     BackHandler {
         if (viewModel.state is InviteState.SetUp) viewModel.backToJoin() else onBack()
@@ -472,7 +504,14 @@ fun InviteFlowRoute(
         }
 
         is InviteState.Join -> {
-            JoinScreen(state.preview, viewModel.busy, onUsePassword = viewModel::usePassword)
+            JoinScreen(
+                state.preview,
+                viewModel.busy,
+                onUsePassword = viewModel::usePassword,
+                showGoogle = viewModel.googleAvailable,
+                onGoogle = { activity?.let(viewModel::continueWithGoogle) },
+                formError = viewModel.formError,
+            )
         }
 
         is InviteState.SetUp -> {
@@ -500,6 +539,7 @@ fun InviteFlowRoute(
                 onLanguageChange = { viewModel.language = it },
                 onSubmit = { viewModel.submit(onSignedUp) },
                 onPrivacy = onPrivacy,
+                googleEmail = viewModel.googleEmail,
             )
         }
 
@@ -678,6 +718,24 @@ private fun RecoveryLeftNotice(
     SnackbarHost(host, modifier)
 }
 
+/** A Google sign-in linked the account: a one-off snackbar, shown once `linked` is true (after other notices). */
+@Composable
+private fun GoogleLinkedSnackbar(
+    linked: Boolean,
+    modifier: Modifier,
+    onDone: () -> Unit,
+) {
+    val host = remember { SnackbarHostState() }
+    val message = stringResource(R.string.google_auto_linked)
+    val latestDone = rememberUpdatedState(onDone)
+    LaunchedEffect(linked) {
+        if (!linked) return@LaunchedEffect
+        host.showSnackbar(message = message, duration = SnackbarDuration.Long)
+        latestDone.value()
+    }
+    SnackbarHost(host, modifier)
+}
+
 private const val LOW_CODES = 3
 
 /** The home with its sign-out flow: the unsynced-entries question and a failure message. */
@@ -691,11 +749,14 @@ fun HomeRoute(
     recoveryLeft: Int? = null,
     onRecoveryNoticeDone: () -> Unit = {},
     onCreateCodes: () -> Unit = {},
+    googleLinked: Boolean = false,
+    onGoogleLinkedNoticeDone: () -> Unit = {},
 ) {
     // The snackbar overlays the home at its bottom; a sibling of the full-height screen would get no room.
     Box(Modifier.fillMaxSize()) {
         HomeFirstRunScreen(me, onSignOut = { viewModel.requestSignOut(onSignedOut) }, onSecurity = onSecurity)
         RecoveryLeftNotice(recoveryLeft, Modifier.align(Alignment.BottomCenter), onRecoveryNoticeDone, onCreateCodes)
+        GoogleLinkedSnackbar(googleLinked && recoveryLeft == null, Modifier.align(Alignment.BottomCenter), onGoogleLinkedNoticeDone)
     }
     when (val state = viewModel.state) {
         SignOutState.Idle -> {}
@@ -845,6 +906,9 @@ fun SignInRoute(
     onForgot: (email: String) -> Unit = {},
 ) {
     val form = viewModel.form
+    val activity = LocalActivity.current
+    // One-tap runs whenever sign-in enters composition; OneTapGate limits it to once per process.
+    LaunchedEffect(Unit) { activity?.let { viewModel.maybeOneTap(it, isOnline, onSignedIn, onTwoStep) } }
     SignInScreen(
         reason = reason,
         isOnline = isOnline,
@@ -855,6 +919,8 @@ fun SignInRoute(
         onHaveLink = onHaveLink,
         onPrivacy = onPrivacy,
         onForgot = { onForgot(form.email) },
+        showGoogle = viewModel.googleAvailable,
+        onGoogle = { activity?.let { viewModel.continueWithGoogle(it, isOnline, onSignedIn, onTwoStep) } },
     )
     form.ownerDialog?.let { count ->
         OutboxOwnerDialog(

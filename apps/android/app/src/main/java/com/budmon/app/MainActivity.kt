@@ -38,6 +38,7 @@ import com.budmon.app.identity.ConfirmationCoordinator
 import com.budmon.app.identity.ForgotPasswordViewModel
 import com.budmon.app.identity.InviteViewModel
 import com.budmon.app.identity.RecoveryCodesNotice
+import com.budmon.app.identity.google.GoogleLinkedNotice
 import com.budmon.app.identity.SecurityViewModel
 import com.budmon.app.identity.SessionUiState
 import com.budmon.app.identity.SessionViewModel
@@ -86,6 +87,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var recoveryNotice: RecoveryCodesNotice
 
+    @Inject lateinit var linkedNotice: GoogleLinkedNotice
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The window behind Compose follows the mode, so no light frame shows before it draws.
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
                                     is SessionUiState.SignedIn -> {
                                         val nav = rememberNavController()
                                         val recoveryLeft by recoveryNotice.left.collectAsStateWithLifecycle()
+                                        val googleLinked by linkedNotice.pending.collectAsStateWithLifecycle()
                                         // Two hosts, so a switch drops the other graph's back stack.
                                         NavHost(nav, startDestination = ROUTE_SIGNED_IN) {
                                             navigation(startDestination = ROUTE_HOME, route = ROUTE_SIGNED_IN) {
@@ -156,6 +160,8 @@ class MainActivity : ComponentActivity() {
                                                                 recoveryLeft = recoveryLeft,
                                                                 onRecoveryNoticeDone = recoveryNotice::consume,
                                                                 onCreateCodes = { nav.navigate("$ROUTE_SECURITY?newCodes=true") },
+                                                                googleLinked = googleLinked,
+                                                                onGoogleLinkedNoticeDone = linkedNotice::consume,
                                                             )
                                                         } else {
                                                             val retrying by sessionModel.probing.collectAsStateWithLifecycle()

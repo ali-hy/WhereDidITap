@@ -15,6 +15,8 @@ import com.budmon.app.core.network.IdempotencyKeyInterceptor
 import com.budmon.app.core.network.TraceparentInterceptor
 import com.budmon.app.core.network.apiRoot
 import com.budmon.app.core.outbox.OutboxDao
+import com.budmon.app.identity.google.CredentialManagerGoogleClient
+import com.budmon.app.identity.google.GoogleCredentialClient
 import com.budmon.app.identity.net.AuthInterceptor
 import com.budmon.app.identity.net.TokenRefreshAuthenticator
 import dagger.Module
@@ -51,6 +53,10 @@ object AppModule {
     @Provides
     @Singleton
     fun timeSource(): TimeSource = TimeSource.Monotonic
+
+    @Provides
+    @Singleton
+    fun googleCredentialClient(): GoogleCredentialClient = CredentialManagerGoogleClient()
 
     /** Refreshes the session: no token, no authenticator. */
     @Provides
