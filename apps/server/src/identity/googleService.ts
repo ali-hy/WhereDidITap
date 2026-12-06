@@ -213,48 +213,87 @@ export async function handleGoogleCallback(
   if (state === null || cfg === undefined || deps.google === null) return unknownFlow();
   const google = deps.google;
 
+  // Transaction 1: validate the state and claim it with a hand-off hash.
+  type Claimed = {
+    id: string;
+    origin: string;
+    nonce: string;
+    codeVerifier: string;
+    handoff: string;
+  };
+  const first = await withTransaction(
+    deps.database,
+    async (tx): Promise<{ location: string } | Claimed> => {
+      const challenge = await challengesRepo.findByTokenHashForUpdate(
+        tx,
+        "google_web",
+        hashToken(state),
+      );
+      const now = deps.clock.now();
+      if (
+        challenge === null ||
+        challenge.data.kind !== "google_web" ||
+        challenge.consumedAt !== null ||
+        challenge.secondaryHash !== null ||
+        challenge.expiresAt.getTime() <= now.epochMilliseconds
+      ) {
+        return unknownFlow();
+      }
+      const data = challenge.data;
+      const origin = data.appOrigin;
+      const consumeAndGo = async (outcome: CallbackOutcome, fragment: string) => {
+        await challengesRepo.consume(tx, challenge.id, toDate(now));
+        return done(outcome, `${origin}/auth/google#${fragment}`);
+      };
+      if (q.error !== null) return consumeAndGo("cancelled", "e=cancelled");
+      if (q.code === null) return consumeAndGo("failed", "e=failed");
+
+      const handoff = generateToken("handoff");
+      if (!(await challengesRepo.claimCallback(tx, challenge.id, hashToken(handoff)))) {
+        return unknownFlow();
+      }
+      return {
+        id: challenge.id,
+        origin,
+        nonce: data.nonce,
+        codeVerifier: data.codeVerifier,
+        handoff,
+      };
+    },
+  );
+  if ("location" in first) return first;
+  const code = q.code as string;
+
+  // Google calls: no transaction open.
+  let claims: (GoogleClaims & { nonce: string | null }) | null = null;
+  let failure: CallbackOutcome = "failed";
+  try {
+    const { idToken } = await google.exchangeCode(code, first.codeVerifier);
+    claims = await google.verifyIdToken(idToken, {
+      audience: cfg.clientId,
+      authorizedParties: [cfg.clientId],
+    });
+    if (claims.nonce !== first.nonce) claims = null;
+  } catch (e) {
+    if (e instanceof GoogleError && e.reason === "unavailable") failure = "unavailable";
+  }
+
+  // Transaction 2: store the result, or consume the flow on failure.
   return withTransaction(deps.database, async (tx) => {
-    const challenge = await challengesRepo.findByTokenHashForUpdate(
+    const challenge = await challengesRepo.findBySecondaryHashForUpdate(
       tx,
       "google_web",
-      hashToken(state),
+      hashToken(first.handoff),
     );
     const now = deps.clock.now();
-    if (
-      challenge === null ||
-      challenge.data.kind !== "google_web" ||
-      challenge.consumedAt !== null ||
-      challenge.expiresAt.getTime() <= now.epochMilliseconds
-    ) {
-      return unknownFlow();
+    const base = `${first.origin}/auth/google#`;
+    if (challenge === null || challenge.consumedAt !== null) {
+      return done("failed", `${base}e=failed`);
     }
-    const data = challenge.data;
-    const origin = data.appOrigin;
-    const consumeAndGo = async (outcome: CallbackOutcome, fragment: string) => {
+    if (claims === null) {
       await challengesRepo.consume(tx, challenge.id, toDate(now));
-      return done(outcome, `${origin}/auth/google#${fragment}`);
-    };
-
-    if (q.error !== null) return consumeAndGo("cancelled", "e=cancelled");
-    if (q.code === null) return consumeAndGo("failed", "e=failed");
-
-    let claims: GoogleClaims & { nonce: string | null };
-    try {
-      const { idToken } = await google.exchangeCode(q.code, data.codeVerifier);
-      claims = await google.verifyIdToken(idToken, {
-        audience: cfg.clientId,
-        authorizedParties: [cfg.clientId],
-      });
-    } catch (e) {
-      const unavailable = e instanceof GoogleError && e.reason === "unavailable";
-      return consumeAndGo(
-        unavailable ? "unavailable" : "failed",
-        unavailable ? "e=unavailable" : "e=failed",
-      );
+      return done(failure, `${base}${failure === "unavailable" ? "e=unavailable" : "e=failed"}`);
     }
-    if (claims.nonce !== data.nonce) return consumeAndGo("failed", "e=failed");
-
-    const handoff = generateToken("handoff");
     const stored: GoogleClaims = {
       sub: claims.sub,
       email: claims.email,
@@ -263,12 +302,31 @@ export async function handleGoogleCallback(
       iat: claims.iat,
     };
     await challengesRepo.setCallbackResult(tx, challenge.id, {
-      secondaryHash: hashToken(handoff),
+      secondaryHash: hashToken(first.handoff),
       claims: stored,
       expiresAt: toDate(now.add(HANDOFF_TTL)),
     });
-    return done("ok", `${origin}/auth/google#h=${handoff}`);
+    return done("ok", `${base}h=${first.handoff}`);
   });
+}
+
+type Resolved<T> = { value: T } | { error: Error };
+
+/** Runs `work` under a savepoint; a BudmonError is returned so the consumption still commits. */
+async function underSavepoint<T>(tx: DbHandle, work: () => Promise<T>): Promise<Resolved<T>> {
+  await tx.executeSql("SAVEPOINT google_resolve", []);
+  try {
+    return { value: await work() };
+  } catch (e) {
+    if (!(e instanceof BudmonError)) throw e;
+    await tx.executeSql("ROLLBACK TO SAVEPOINT google_resolve", []);
+    return { error: e };
+  }
+}
+
+function unwrap<T>(r: Resolved<T>): T {
+  if ("error" in r) throw r.error;
+  return r.value;
 }
 
 /** F-83: the hand-off, bound to the browser by its cookie, resolved into an outcome. */
@@ -283,7 +341,7 @@ export async function completeGoogleWebFlow(
   const handoff = parseToken("handoff", input.handoff);
   if (handoff === null) throw new GoogleSignInFailedError();
 
-  return withTransaction(
+  const result = await withTransaction(
     deps.database,
     async (tx) => {
       const challenge = await challengesRepo.findBySecondaryHashForUpdate(
@@ -316,23 +374,26 @@ export async function completeGoogleWebFlow(
       }
 
       await challengesRepo.consume(tx, challenge.id, toDate(now));
-      return resolveGoogleIdentity(
-        deps,
-        tx,
-        {
-          claims: data.claims as GoogleClaims,
-          intent: data.intent,
-          invitationId: challenge.invitationId,
-          principal,
-          delivery: input.delivery,
-          presentedDeviceToken: input.presentedDeviceToken,
-          returnTo: data.returnTo,
-        },
-        req,
+      return underSavepoint(tx, () =>
+        resolveGoogleIdentity(
+          deps,
+          tx,
+          {
+            claims: data.claims as GoogleClaims,
+            intent: data.intent,
+            invitationId: challenge.invitationId,
+            principal,
+            delivery: input.delivery,
+            presentedDeviceToken: input.presentedDeviceToken,
+            returnTo: data.returnTo,
+          },
+          req,
+        ),
       );
     },
     { tracker: req.tracker },
   );
+  return unwrap(result);
 }
 
 /** F-84: a nonce the Android app puts in its ID-token request. */
@@ -396,7 +457,7 @@ export async function completeGoogleAndroid(
   if (claims.nonce === null) throw new GoogleSignInFailedError();
   const { nonce, ...stored } = claims;
 
-  return withTransaction(
+  const result = await withTransaction(
     deps.database,
     async (tx) => {
       const challenge = await challengesRepo.findByTokenHashForUpdate(
@@ -422,27 +483,30 @@ export async function completeGoogleAndroid(
       }
 
       await challengesRepo.consume(tx, challenge.id, toDate(now));
-      const invitationId =
-        intent === "sign_up"
-          ? (await requireOpenInvitationTx(deps, tx, input.invitationToken)).id
-          : null;
-      return resolveGoogleIdentity(
-        deps,
-        tx,
-        {
-          claims: stored,
-          intent,
-          invitationId,
-          principal,
-          delivery: input.delivery,
-          presentedDeviceToken: input.presentedDeviceToken,
-          returnTo: ANDROID_RETURN_TO,
-        },
-        req,
-      );
+      return underSavepoint(tx, async () => {
+        const invitationId =
+          intent === "sign_up"
+            ? (await requireOpenInvitationTx(deps, tx, input.invitationToken)).id
+            : null;
+        return resolveGoogleIdentity(
+          deps,
+          tx,
+          {
+            claims: stored,
+            intent,
+            invitationId,
+            principal,
+            delivery: input.delivery,
+            presentedDeviceToken: input.presentedDeviceToken,
+            returnTo: ANDROID_RETURN_TO,
+          },
+          req,
+        );
+      });
     },
     { tracker: req.tracker },
   );
+  return unwrap(result);
 }
 
 /** F-86: what a verified Google identity means for the intent, in the caller's transaction. */

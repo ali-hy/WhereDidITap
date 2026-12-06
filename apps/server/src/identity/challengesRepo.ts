@@ -134,6 +134,20 @@ export async function findBySecondaryHashForUpdate(
   return rows[0] === undefined ? null : toRow(rows[0]);
 }
 
+/** Claims a google_web flow for one callback: sets the hand-off hash if still unclaimed and unconsumed. */
+export async function claimCallback(
+  h: DbHandle,
+  id: string,
+  secondaryHash: Buffer,
+): Promise<boolean> {
+  const { rowCount } = await h.executeSql(
+    `UPDATE auth_challenges SET secondary_hash = $2, updated_at = now()
+      WHERE id = $1 AND secondary_hash IS NULL AND consumed_at IS NULL`,
+    [id, secondaryHash],
+  );
+  return rowCount === 1;
+}
+
 export async function setCallbackResult(
   h: DbHandle,
   id: string,
