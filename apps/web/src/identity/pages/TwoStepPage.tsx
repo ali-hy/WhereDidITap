@@ -87,6 +87,10 @@ export function TwoStepPage(): JSX.Element {
             : {}),
         });
       }
+      // A Google sign-in whose automatic link this code completed.
+      if (result.googleLinked === true) {
+        showToast({ tone: "success", message: t(m.googleAutoLinked) });
+      }
     } catch (err) {
       const error = toAppError(err);
       if (error.kind === "defined" && error.key === "TWO_STEP_CODE_INVALID") {

@@ -12,6 +12,7 @@ import { showToast } from "../../ui/Toaster.js";
 import { setDocumentTitle } from "../../ui/a11y.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
+import { GoogleSection } from "./GoogleSection.js";
 import { PasswordSection } from "./PasswordSection.js";
 import { TwoStepSection } from "./TwoStepSection.js";
 
@@ -113,6 +114,7 @@ export function SecurityPage(): JSX.Element {
         {t(m.settingsSecurity)}
       </h1>
       <PasswordSection />
+      <GoogleSection />
       <TwoStepSection />
       <section
         class="mt-6"

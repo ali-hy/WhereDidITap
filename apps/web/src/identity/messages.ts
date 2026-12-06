@@ -761,4 +761,80 @@ export const identityMessages = defineMessages({
     id: "password.lastChanged",
     defaultMessage: "Last changed {date}",
   },
+  signinGoogle: {
+    id: "signin.google",
+    defaultMessage: "Continue with Google",
+  },
+  signinOr: {
+    id: "signin.or",
+    defaultMessage: "or",
+  },
+  googleCancelled: {
+    id: "google.cancelled",
+    defaultMessage: "Google sign-in was cancelled.",
+  },
+  googleThisComputerOnly: {
+    id: "google.thisComputerOnly",
+    defaultMessage: "Works only in a browser on the computer that hosts this app.",
+  },
+  googleConnected: {
+    id: "google.connected",
+    defaultMessage: "Google sign-in connected.",
+  },
+  googleAutoLinked: {
+    id: "google.autoLinked",
+    defaultMessage: "Google sign-in is now connected to your account.",
+  },
+  googleDisconnected: {
+    id: "google.disconnected",
+    defaultMessage: "Google sign-in disconnected.",
+  },
+  googleSection: {
+    id: "google.section",
+    defaultMessage: "Google",
+  },
+  googleConnectedAs: {
+    id: "google.connectedAs",
+    defaultMessage: "Connected as {email}",
+  },
+  googleNotConnected: {
+    id: "google.notConnected",
+    defaultMessage: "Not connected",
+  },
+  googleConnect: {
+    id: "google.connect",
+    defaultMessage: "Connect Google",
+  },
+  googleDisconnect: {
+    id: "google.disconnect",
+    defaultMessage: "Disconnect",
+  },
+  googleDisconnectConfirm: {
+    id: "google.disconnectConfirm",
+    defaultMessage: "Disconnect Google? You'll sign in with your email and password.",
+  },
+  googleNeedPassword: {
+    id: "google.needPassword",
+    defaultMessage: "Add a password first, so you can still sign in.",
+  },
+  setupGoogleAs: {
+    id: "setup.googleAs",
+    defaultMessage: "You'll sign in with Google as {email}.",
+  },
+  setupTicketExpired: {
+    id: "setup.ticketExpired",
+    defaultMessage: "Your Google sign-in timed out. Continue with Google again.",
+  },
+  passwordAdd: {
+    id: "password.add",
+    defaultMessage: "Add a password",
+  },
+  passwordAdded: {
+    id: "password.added",
+    defaultMessage: "Password added. You can now sign in with your email and password too.",
+  },
+  confirmDone: {
+    id: "confirm.done",
+    defaultMessage: "Confirmed. You can continue now.",
+  },
 });

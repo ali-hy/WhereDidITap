@@ -1,8 +1,8 @@
 // F-155: the sign-in page. S-1 had the shell; S-3 adds the form.
 import { Link, useNavigate, useSearch } from "@tanstack/solid-router";
-import { createEffect, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, onMount, Show, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
-import { toAppError } from "../../api/errors.js";
+import { toAppError, type AppError } from "../../api/errors.js";
 import { useI18n } from "../../i18n/useI18n.js";
 import { Button } from "../../ui/Button.js";
 import { PasswordField } from "../../ui/PasswordField.js";
@@ -11,7 +11,10 @@ import { SignedOutColumn } from "../../ui/SignedOutColumn.js";
 import { TextField } from "../../ui/TextField.js";
 import { setDocumentTitle } from "../../ui/a11y.js";
 import { FormErrorSummary } from "../../ui/forms.js";
+import { GoogleButton } from "../components/GoogleButton.js";
 import { identityErrorMessage } from "../errorMessages.js";
+import { takeGoogleNotice } from "../googleReturn.js";
+import { errorParamView, noticeView, type NoticeView } from "../googleNoticeView.js";
 import { identityMessages as m } from "../messages.js";
 import { safeNext } from "../routes/guards.js";
 import { useSession } from "../session/SessionProvider.js";
@@ -41,7 +44,11 @@ export function SignInPage(): JSX.Element {
   const api = useApi();
   const session = useSession();
   const navigate = useNavigate();
-  const search: () => { reason?: unknown; next?: unknown } = useSearch({ strict: false });
+  const search: () => {
+    reason?: unknown;
+    next?: unknown;
+    error?: unknown;
+  } = useSearch({ strict: false });
   const gate = createRateLimitGate();
 
   const [email, setEmail] = createSignal(lastEmail());
@@ -52,6 +59,27 @@ export function SignInPage(): JSX.Element {
   }>({});
   const [summary, setSummary] = createSignal<{ text: string }[]>([]);
   const [busy, setBusy] = createSignal(false);
+  const [cancelled, setCancelled] = createSignal(false);
+
+  /** Shows a Google outcome: a status line, the summary or the rate-limit gate. */
+  const showGoogle = (view: NoticeView): void => {
+    setCancelled(false);
+    setSummary([]);
+    if (view.kind === "status") setCancelled(true);
+    else if (view.kind === "rate_limit") gate.block(view.seconds);
+    else setSummary([{ text: t(view.descriptor, view.values) }]);
+  };
+
+  // A Google outcome from F-161 (a notice wins) or from F-82's redirect.
+  onMount(() => {
+    const notice = takeGoogleNotice();
+    const view = notice === null ? errorParamView(search().error) : noticeView(notice, "gate");
+    if (view !== null) showGoogle(view);
+  });
+
+  const googleStartFailed = (error: AppError): void => {
+    showGoogle(noticeView({ kind: "error", error }, "gate"));
+  };
 
   createEffect(() => {
     setDocumentTitle(t(m.signinTitle), t);
@@ -149,6 +177,11 @@ export function SignInPage(): JSX.Element {
             {t(m.signinReuse)}
           </p>
         </Show>
+        <Show when={cancelled()}>
+          <p role="status" class="text-fg">
+            {t(m.googleCancelled)}
+          </p>
+        </Show>
         <p class="text-fg-muted">{t(m.signinInviteOnly)}</p>
         <FormErrorSummary messages={summary()} />
         <RateLimitNotice secondsLeft={gate.blockedFor()} />
@@ -202,6 +235,14 @@ export function SignInPage(): JSX.Element {
           </Button>
         </div>
       </form>
+      <div class="mt-4 flex flex-col gap-4">
+        <GoogleButton
+          intent="sign_in"
+          returnTo={next()}
+          withSeparator
+          onError={googleStartFailed}
+        />
+      </div>
       <p class="mt-4">
         <Link to="/privacy">{t(m.signinPrivacy)}</Link>
       </p>

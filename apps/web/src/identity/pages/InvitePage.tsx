@@ -32,7 +32,11 @@ import {
   deviceTimeZone,
   timeZoneOptions,
 } from "../defaults.js";
+import { GoogleButton } from "../components/GoogleButton.js";
 import { identityErrorMessage } from "../errorMessages.js";
+import { noticeView } from "../googleNoticeView.js";
+import { takeGoogleNotice, type GoogleNotice } from "../googleReturn.js";
+import { googleSignUp, setGoogleSignUp, type GoogleSignUp } from "../googleSignUp.js";
 import { identityMessages as m } from "../messages.js";
 import { SLOT, splitAtSlot } from "../slotText.js";
 import { readFragmentToken } from "../session/fragment.js";
@@ -165,6 +169,11 @@ export function InvitePage(): JSX.Element {
   const [preview, setPreview] = createSignal<Preview | null>(null);
   const [options, setOptions] = createSignal<Options>({ currencies: [], locales: [] });
   let token = null as string | null;
+  // Join's error area (F-159, S-6): a summary entry and the cancelled status line.
+  const [joinSummary, setJoinSummary] = createSignal<{ text: string }[]>([]);
+  const [joinCancelled, setJoinCancelled] = createSignal(false);
+  // A Google outcome from F-161, applied once when the preview settles.
+  let pendingNotice: GoogleNotice | null = takeGoogleNotice();
 
   const title = (): string => {
     const v = view();
@@ -180,7 +189,32 @@ export function InvitePage(): JSX.Element {
   /** A problem screen; a spent or bad token is forgotten, a failed load keeps it for Try again. */
   const showProblem = (problem: Problem): void => {
     if (problem.kind !== "failed") clearStoredToken();
+    setGoogleSignUp(null);
     setView({ name: "problem", problem });
+  };
+
+  /** Shows text or the cancelled line in join's error area. */
+  const showInJoin = (notice: GoogleNotice): void => {
+    const view = noticeView(notice, "text");
+    setJoinCancelled(view.kind === "status");
+    setJoinSummary(view.kind === "summary" ? [{ text: t(view.descriptor, view.values) }] : []);
+  };
+
+  /** Applies the held notice: an invitation error becomes the problem, anything else shows in join. */
+  const applyNotice = (settled: "join" | "other"): boolean => {
+    const notice = pendingNotice;
+    pendingNotice = null;
+    if (notice === null) return false;
+    if (
+      notice.kind === "error" &&
+      notice.error.kind === "defined" &&
+      notice.error.key.startsWith("INVITATION_")
+    ) {
+      showProblem(problemOf(notice.error));
+      return true;
+    }
+    if (settled === "join") showInJoin(notice);
+    return false;
   };
 
   // Each run of the mount steps takes a number; answers for an older run are ignored.
@@ -205,7 +239,18 @@ export function InvitePage(): JSX.Element {
       const result = await api.invitations.preview({ token });
       if (mine !== sequence) return;
       setPreview(result);
-      setView({ name: signedIn ? "signedInAsOther" : "join" });
+      if (signedIn) {
+        pendingNotice = null;
+        setView({ name: "signedInAsOther" });
+        return;
+      }
+      if (applyNotice("join")) return;
+      // Back from Google with a ticket: set-up without a password.
+      if (googleSignUp() !== null) {
+        await openSetup();
+        return;
+      }
+      setView({ name: "join" });
     } catch (e) {
       if (mine !== sequence) return;
       const problem = problemOf(e);
@@ -213,6 +258,7 @@ export function InvitePage(): JSX.Element {
         await goHome();
         return;
       }
+      if (applyNotice("other")) return;
       showProblem(problem);
     }
   };
@@ -248,6 +294,7 @@ export function InvitePage(): JSX.Element {
       showToast({ tone: "error", message: t(descriptor, values) });
       return;
     }
+    setGoogleSignUp(null);
     sequence += 1;
     await check();
   };
@@ -263,6 +310,7 @@ export function InvitePage(): JSX.Element {
         readFragmentToken("t");
         return;
       }
+      setGoogleSignUp(null);
       void begin();
     };
     window.addEventListener("hashchange", onHashChange);
@@ -366,7 +414,25 @@ export function InvitePage(): JSX.Element {
               </>
             )}
           </Show>
-          <div class="mt-6">
+          <div class="mt-6 flex flex-col gap-4">
+            <FormErrorSummary messages={joinSummary()} />
+            <Show when={joinCancelled()}>
+              <p role="status" class="text-fg">
+                {t(m.googleCancelled)}
+              </p>
+            </Show>
+            <GoogleButton
+              intent="sign_up"
+              invitationToken={token ?? ""}
+              returnTo="/invite"
+              onError={(error) => {
+                if (error.kind === "defined" && error.key.startsWith("INVITATION_")) {
+                  showProblem(problemOf(error));
+                  return;
+                }
+                showInJoin({ kind: "error", error });
+              }}
+            />
             <Button variant="secondary" fullWidth onClick={() => void openSetup()}>
               {t(m.inviteUsePassword)}
             </Button>
@@ -377,6 +443,13 @@ export function InvitePage(): JSX.Element {
         </Match>
         <Match when={view().name === "setup"}>
           <SetupForm
+            ticket={googleSignUp()}
+            onBackToJoin={(text) => {
+              setGoogleSignUp(null);
+              setJoinCancelled(false);
+              setJoinSummary([{ text }]);
+              setView({ name: "join" });
+            }}
             preview={preview()}
             options={options()}
             token={token ?? ""}
@@ -388,6 +461,7 @@ export function InvitePage(): JSX.Element {
               clearStoredToken();
               await session.markSignedIn();
               await navigate({ to: "/" });
+              setGoogleSignUp(null);
             }}
             inviterName={inviterName()}
           />
@@ -475,6 +549,9 @@ function ProblemView(props: {
 }
 
 function SetupForm(props: {
+  ticket: GoogleSignUp | null;
+  /** Back to join with `text` in its error area (the Google ticket is gone). */
+  onBackToJoin: (text: string) => void;
   preview: Preview | null;
   options: Options;
   token: string;
@@ -498,7 +575,7 @@ function SetupForm(props: {
   const languageOptions = (): ComboboxOption[] =>
     props.options.locales.map((l) => ({ value: l, label: languageNames.of(l) ?? l }));
 
-  const [name, setName] = createSignal("");
+  const [name, setName] = createSignal(props.ticket?.suggestedName ?? "");
   const [password, setPassword] = createSignal("");
   const [currency, setCurrency] = createSignal<string | null>(
     defaultCurrencyFor(navigator.language, props.options.currencies),
@@ -541,7 +618,7 @@ function SetupForm(props: {
   const validate = (): boolean => {
     const found = {
       name: nameProblem(),
-      password: passwordProblem(),
+      password: props.ticket === null ? passwordProblem() : undefined,
       currency: currencyProblem(),
       timeZone: zoneProblem(),
     };
@@ -581,7 +658,10 @@ function SetupForm(props: {
         locale: language() ?? "en",
         timeZone: zone() ?? device,
         baseCurrency: currency() ?? "USD",
-        method: { kind: "password", password: password() },
+        method:
+          props.ticket === null
+            ? { kind: "password", password: password() }
+            : { kind: "google", ticket: props.ticket.ticket },
         tokenDelivery: "cookie",
       });
       await props.onDone();
@@ -632,6 +712,15 @@ function SetupForm(props: {
         }
         if (focused) return;
       }
+      if (error.key === "SIGNUP_TICKET_INVALID") {
+        props.onBackToJoin(t(m.setupTicketExpired));
+        return;
+      }
+      if (error.key === "GOOGLE_ACCOUNT_IN_USE" || error.key === "GOOGLE_ACCOUNT_NOT_ALLOWED") {
+        const { descriptor, values } = identityErrorMessage(error, "create");
+        props.onBackToJoin(t(descriptor, values));
+        return;
+      }
       if (error.key === "USER_CAP_REACHED") {
         setSummary([
           {
@@ -662,10 +751,24 @@ function SetupForm(props: {
       <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
         {t(m.setupTitle)}
       </h1>
-      <Show when={props.preview}>
-        {(p) => (
+      <Show
+        when={props.ticket}
+        fallback={
+          <Show when={props.preview}>
+            {(p) => (
+              <p class="text-fg-muted [overflow-wrap:anywhere]">
+                <bdi dir="ltr">{p().email}</bdi>
+              </p>
+            )}
+          </Show>
+        }
+      >
+        {(ticket) => (
           <p class="text-fg-muted [overflow-wrap:anywhere]">
-            <bdi dir="ltr">{p().email}</bdi>
+            <EmailSentence
+              parts={splitAtSlot(t(m.setupGoogleAs, { email: SLOT }))}
+              email={ticket().googleEmail}
+            />
           </p>
         )}
       </Show>
@@ -684,21 +787,23 @@ function SetupForm(props: {
         }}
         error={errors().name}
       />
-      <PasswordField
-        id={FIELD_IDS.password}
-        label={t(m.setupPassword)}
-        hint={t(m.setupPasswordHint)}
-        autocomplete="new-password"
-        value={password()}
-        onInput={(v) => {
-          setPassword(v);
-          if (errors().password !== undefined) setError("password", passwordProblem());
-        }}
-        onBlur={() => {
-          if (password() !== "") setError("password", passwordProblem());
-        }}
-        error={errors().password}
-      />
+      <Show when={props.ticket === null}>
+        <PasswordField
+          id={FIELD_IDS.password}
+          label={t(m.setupPassword)}
+          hint={t(m.setupPasswordHint)}
+          autocomplete="new-password"
+          value={password()}
+          onInput={(v) => {
+            setPassword(v);
+            if (errors().password !== undefined) setError("password", passwordProblem());
+          }}
+          onBlur={() => {
+            if (password() !== "") setError("password", passwordProblem());
+          }}
+          error={errors().password}
+        />
+      </Show>
       <ComboboxField
         id={FIELD_IDS.currency}
         label={t(m.setupCurrency)}

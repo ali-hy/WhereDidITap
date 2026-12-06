@@ -15,7 +15,8 @@ export type IconName =
   | "eye-off"
   | "chevron-down"
   | "wallet"
-  | "external";
+  | "external"
+  | "google";
 
 type SvgComponent = Component<JSX.SvgSVGAttributes<SVGSVGElement>>;
 
@@ -55,6 +56,7 @@ const PATHS: Readonly<Record<IconName, readonly string[]>> = {
     "M10 14 21 3",
     "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
   ],
+  google: ["M12 12h8.5", "M19.4 7.5A9 9 0 1 0 20.5 12"],
   wallet: [
     "M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1",
     "M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4",

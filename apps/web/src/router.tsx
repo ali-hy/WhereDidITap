@@ -12,6 +12,7 @@ import {
 import { createSignal, type JSX } from "solid-js";
 import { AppHeader } from "./identity/components/AppHeader.js";
 import { HomeFirstRun } from "./identity/components/HomeFirstRun.js";
+import { GoogleReturnPage } from "./identity/pages/GoogleReturnPage.js";
 import { ForgotPasswordPage } from "./identity/pages/ForgotPasswordPage.js";
 import { InvitePage } from "./identity/pages/InvitePage.js";
 import { PrivacyNoticePage } from "./identity/pages/PrivacyNoticePage.js";
@@ -209,10 +210,15 @@ export async function createAppRouter(opts: { session: SessionStore }) {
   const signInRoute = createRoute({
     getParentRoute: () => signedOut,
     path: "/sign-in",
-    validateSearch: (search: Record<string, unknown>): { next?: string; reason?: string } => ({
+    validateSearch: (
+      search: Record<string, unknown>,
+    ): { next?: string; reason?: string; error?: string } => ({
       ...(typeof search.next === "string" ? { next: safeNext(search.next) } : {}),
       ...(typeof search.reason === "string" && /^[a-z_]{1,32}$/.test(search.reason)
         ? { reason: search.reason }
+        : {}),
+      ...(typeof search.error === "string" && /^[a-z_]{1,32}$/.test(search.error)
+        ? { error: search.error }
         : {}),
     }),
     component: SignInPage,
@@ -241,6 +247,11 @@ export async function createAppRouter(opts: { session: SessionStore }) {
     path: "/invite",
     component: InvitePage,
   });
+  const googleReturnRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/auth/google",
+    component: GoogleReturnPage,
+  });
   const privacyRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/privacy",
@@ -255,6 +266,7 @@ export async function createAppRouter(opts: { session: SessionStore }) {
     signedOut.addChildren([signInRoute, twoStepRoute, forgotPasswordRoute]),
     inviteRoute,
     resetPasswordRoute,
+    googleReturnRoute,
     privacyRoute,
   ];
   // A-332: fixtures are only reachable in fixture builds; a normal build folds this away.

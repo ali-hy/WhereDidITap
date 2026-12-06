@@ -1,7 +1,7 @@
-// F-166: the step-up dialog and `withConfirmation`. The password and two-step code factors are
-// here; the Google factor arrives with S-6.
+// F-166: the step-up dialog and `withConfirmation`, for the password, two-step code and Google
+// factors.
 import * as Dialog from "@kobalte/core/dialog";
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, Match, Switch, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
 import { useI18n } from "../../i18n/useI18n.js";
@@ -10,10 +10,11 @@ import { PasswordField } from "../../ui/PasswordField.js";
 import { RateLimitNotice, createRateLimitGate } from "../../ui/RateLimitNotice.js";
 import { FormErrorSummary } from "../../ui/forms.js";
 import { identityErrorMessage } from "../errorMessages.js";
+import { rememberGoogleReturn } from "../googleReturn.js";
 import { TwoStepForm, type TwoStepResult, type TwoStepValue } from "./TwoStepForm.js";
 import { identityMessages as m } from "../messages.js";
 
-type Factor = "password" | "two_step";
+type Factor = "password" | "two_step" | "google";
 type Pending = { factor: Factor; resolve: (confirmed: boolean) => void };
 const [pending, setPending] = createSignal<Pending | null>(null);
 
@@ -55,8 +56,7 @@ export async function withConfirmation<T>(run: () => Promise<T>): Promise<T | un
     const error = toAppError(e);
     if (error.kind !== "defined" || error.key !== "CONFIRMATION_REQUIRED") throw e;
     const factor = (error.data as { factor?: unknown } | undefined)?.factor;
-    // The Google factor has its dialog in S-6.
-    if (factor !== "password" && factor !== "two_step") throw e;
+    if (factor !== "password" && factor !== "two_step" && factor !== "google") throw e;
     if (!(await ask(factor))) return undefined;
     return await run();
   }
@@ -78,6 +78,29 @@ export function ConfirmItsYouDialog(): JSX.Element {
     setPassword("");
     setError(undefined);
     setSummary([]);
+  };
+
+  /** The current page when it is a plain path; else the security page. */
+  const returnPath = (): string =>
+    /^\/[A-Za-z0-9/_-]{0,200}$/.test(location.pathname) && !location.pathname.startsWith("//")
+      ? location.pathname
+      : "/settings/security";
+
+  const continueWithGoogle = async (): Promise<void> => {
+    if (busy()) return;
+    setSummary([]);
+    setBusy(true);
+    try {
+      const returnTo = returnPath();
+      const { authorizationUrl } = await api.me.googleStart({ intent: "confirm", returnTo });
+      rememberGoogleReturn(returnTo);
+      // The page leaves for Google; the dialog stays busy until it does.
+      location.assign(authorizationUrl);
+    } catch (err) {
+      const { descriptor, values } = identityErrorMessage(toAppError(err), "mutation");
+      setSummary([{ text: t(descriptor, values) }]);
+      setBusy(false);
+    }
   };
 
   const submitCode = async (value: TwoStepValue): Promise<TwoStepResult> => {
@@ -164,8 +187,7 @@ export function ConfirmItsYouDialog(): JSX.Element {
               </Dialog.Title>
               <FormErrorSummary messages={summary()} />
               <RateLimitNotice secondsLeft={gate.blockedFor()} />
-              <Show
-                when={pending()?.factor === "two_step"}
+              <Switch
                 fallback={
                   <form class="flex flex-col gap-4" noValidate onSubmit={(e) => void submit(e)}>
                     <PasswordField
@@ -199,13 +221,36 @@ export function ConfirmItsYouDialog(): JSX.Element {
                   </form>
                 }
               >
-                <TwoStepForm
-                  onSubmit={submitCode}
-                  allowRecovery
-                  busy={busy()}
-                  codeLabel={m.confirmCode}
-                  submitLabel={m.confirmSubmit}
-                  actions={
+                <Match when={pending()?.factor === "two_step"}>
+                  <TwoStepForm
+                    onSubmit={submitCode}
+                    allowRecovery
+                    busy={busy()}
+                    codeLabel={m.confirmCode}
+                    submitLabel={m.confirmSubmit}
+                    actions={
+                      <Button
+                        variant="secondary"
+                        disabled={busy()}
+                        onClick={() => {
+                          finish(false);
+                        }}
+                      >
+                        {t(m.confirmCancel)}
+                      </Button>
+                    }
+                  />
+                </Match>
+                <Match when={pending()?.factor === "google"}>
+                  <div class="flex gap-2" data-button-row>
+                    <Button
+                      variant="primary"
+                      icon="google"
+                      busy={busy()}
+                      onClick={() => void continueWithGoogle()}
+                    >
+                      {t(m.signinGoogle)}
+                    </Button>
                     <Button
                       variant="secondary"
                       disabled={busy()}
@@ -215,9 +260,9 @@ export function ConfirmItsYouDialog(): JSX.Element {
                     >
                       {t(m.confirmCancel)}
                     </Button>
-                  }
-                />
-              </Show>
+                  </div>
+                </Match>
+              </Switch>
             </div>
           </Dialog.Content>
         </div>

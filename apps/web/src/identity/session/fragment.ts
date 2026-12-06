@@ -7,3 +7,11 @@ export function readFragmentToken(key: "t" | "h" | "e"): string | null {
   if (hash !== "") history.replaceState(null, "", location.pathname + location.search);
   return value;
 }
+
+/** Several fragment values at once (`readFragmentToken` clears the fragment on each call). */
+export function readFragmentValues<K extends string>(keys: readonly K[]): Record<K, string | null> {
+  const hash = location.hash;
+  const params = new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
+  if (hash !== "") history.replaceState(null, "", location.pathname + location.search);
+  return Object.fromEntries(keys.map((k) => [k, params.get(k)])) as Record<K, string | null>;
+}

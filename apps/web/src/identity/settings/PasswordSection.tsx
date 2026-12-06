@@ -1,8 +1,8 @@
-// F-164: S-10's password section (J-17): when it was last changed, and the change dialog.
-// Adding a password is S-6's.
+// F-164: S-10's password section: when it was last changed and the change dialog (J-17), or
+// Add a password (J-18) for a user without one.
 import * as Dialog from "@kobalte/core/dialog";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createSignal, Match, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createSignal, Match, on, createEffect, Show, Suspense, Switch, type JSX } from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
 import { messages } from "../../i18n/messages.js";
@@ -21,6 +21,14 @@ const OVERLAY = "fixed inset-0 bg-fg/40";
 const CONTENT =
   "w-full max-w-[26.25rem] rounded-card border border-line bg-surface-raised p-6 shadow-overlay";
 const FIELD_ID = "change-password-new";
+const ADD_FIELD_ID = "add-password-new";
+
+const [addRequests, setAddRequests] = createSignal(0);
+
+/** Asks the password section to start Add a password (the Google section's own button). */
+export function requestAddPassword(): void {
+  setAddRequests((n) => n + 1);
+}
 
 export function PasswordSection(): JSX.Element {
   const { t, locale } = useI18n();
@@ -47,6 +55,12 @@ export function PasswordSection(): JSX.Element {
   const [signOutOthers, setSignOutOthers] = createSignal(true);
   const [error, setError] = createSignal<string | undefined>(undefined);
   const [summary, setSummary] = createSignal<{ text: string }[]>([]);
+  const [addOpen, setAddOpen] = createSignal(false);
+  const [addOpening, setAddOpening] = createSignal(false);
+  const [adding, setAdding] = createSignal(false);
+  const [addPassword, setAddPassword] = createSignal("");
+  const [addError, setAddError] = createSignal<string | undefined>(undefined);
+  const [addSummary, setAddSummary] = createSignal<{ text: string }[]>([]);
   // The button that opened the dialog; focus goes back to it on close.
   let opener: HTMLElement | undefined;
 
@@ -91,6 +105,100 @@ export function PasswordSection(): JSX.Element {
     } finally {
       setOpening(false);
     }
+  };
+
+  /** Step-up first (J-18): a Google-only user confirms with Google and taps again. */
+  const beginAdd = async (): Promise<void> => {
+    if (addOpening()) return;
+    setAddOpening(true);
+    try {
+      const me = await queryClient.query({
+        queryKey: ["me"],
+        queryFn: () => api.me.get(),
+        staleTime: 0,
+      });
+      if (me.hasPassword) {
+        await queryClient.invalidateQueries({ queryKey: ["security", "password"] });
+        return;
+      }
+      if (me.confirmedUntil === null) {
+        const confirmed = await requestConfirmation(me.twoStep.enabled ? "two_step" : "google");
+        if (!confirmed) return;
+      }
+      setAddPassword("");
+      setAddError(undefined);
+      setAddSummary([]);
+      setAddOpen(true);
+    } catch (e) {
+      failToast(e, "read");
+    } finally {
+      setAddOpening(false);
+    }
+  };
+
+  createEffect(
+    on(
+      addRequests,
+      () => {
+        opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+        void beginAdd();
+      },
+      { defer: true },
+    ),
+  );
+
+  const saveAdd = async (e: SubmitEvent): Promise<void> => {
+    e.preventDefault();
+    if (adding()) return;
+    setAddSummary([]);
+    const found = newPasswordProblem(addPassword());
+    if (found !== undefined) {
+      setAddError(t(found));
+      document.getElementById(ADD_FIELD_ID)?.focus();
+      return;
+    }
+    setAddError(undefined);
+    setAdding(true);
+    try {
+      const result = await withConfirmation(() =>
+        api.me.addPassword({ newPassword: addPassword() }),
+      );
+      if (result === undefined) return;
+      await finishAdd(true);
+    } catch (err) {
+      const app = toAppError(err);
+      if (app.kind === "defined") {
+        if (app.key === "PASSWORD_TOO_WEAK") {
+          const weak = weakPasswordMessage((app.data as { reason?: unknown } | undefined)?.reason);
+          if (weak !== undefined) {
+            setAddError(t(weak));
+            document.getElementById(ADD_FIELD_ID)?.focus();
+            return;
+          }
+        }
+        if (app.key === "PASSWORD_ALREADY_SET") {
+          await finishAdd(false);
+          return;
+        }
+      }
+      const { descriptor, values } = identityErrorMessage(app, "mutation");
+      setAddSummary([{ text: t(descriptor, values) }]);
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  /** Closes the add dialog and re-reads what depends on the password; `toast` on success. */
+  const finishAdd = async (toast: boolean): Promise<void> => {
+    setAddOpen(false);
+    await queryClient.invalidateQueries({ queryKey: ["me"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["security", "password"] }),
+      queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+    ]);
+    // Add a password is gone now; focus goes to the section's heading.
+    document.getElementById("security-password-title")?.focus();
+    if (toast) showToast({ tone: "success", message: t(m.passwordAdded) });
   };
 
   const save = async (e: SubmitEvent): Promise<void> => {
@@ -196,7 +304,26 @@ export function PasswordSection(): JSX.Element {
           <Match when={status.data}>
             {(me) => (
               <div class="mt-3 flex flex-col gap-3">
-                <Show when={me().hasPassword} fallback={<p class="text-fg">{t(m.passwordNone)}</p>}>
+                <Show
+                  when={me().hasPassword}
+                  fallback={
+                    <>
+                      <p class="text-fg">{t(m.passwordNone)}</p>
+                      <div data-button-row>
+                        <Button
+                          variant="secondary"
+                          busy={addOpening()}
+                          onClick={(e) => {
+                            opener = e.currentTarget as HTMLElement;
+                            void beginAdd();
+                          }}
+                        >
+                          {t(m.passwordAdd)}
+                        </Button>
+                      </div>
+                    </>
+                  }
+                >
                   <Show when={me().passwordUpdatedAt}>
                     {(at) => <p class="text-fg-muted">{lastChanged(at(), me().timeZone)}</p>}
                   </Show>
@@ -273,6 +400,59 @@ export function PasswordSection(): JSX.Element {
                     disabled={saving()}
                     onClick={() => {
                       setOpen(false);
+                    }}
+                  >
+                    {t(m.confirmCancel)}
+                  </Button>
+                </div>
+              </form>
+            </Dialog.Content>
+          </div>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={addOpen()}
+        onOpenChange={(next) => {
+          if (!next && adding()) return;
+          setAddOpen(next);
+        }}
+        modal
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay class={OVERLAY} />
+          <div class="fixed inset-0 z-10 flex items-center justify-center p-4">
+            <Dialog.Content class={CONTENT} onCloseAutoFocus={restoreFocus}>
+              <form class="flex flex-col gap-4" noValidate onSubmit={(e) => void saveAdd(e)}>
+                <Dialog.Title class="text-2xl font-semibold text-fg">
+                  {t(m.passwordAdd)}
+                </Dialog.Title>
+                <FormErrorSummary messages={addSummary()} />
+                <PasswordField
+                  id={ADD_FIELD_ID}
+                  label={t(m.passwordNew)}
+                  hint={t(m.setupPasswordHint)}
+                  autocomplete="new-password"
+                  value={addPassword()}
+                  readonly={adding()}
+                  onInput={(v) => {
+                    setAddPassword(v);
+                    if (addError() !== undefined) {
+                      const found = newPasswordProblem(v);
+                      setAddError(found === undefined ? undefined : t(found));
+                    }
+                  }}
+                  error={addError()}
+                />
+                <div class="flex gap-2" data-button-row>
+                  <Button variant="primary" type="submit" busy={adding()}>
+                    {t(m.passwordSave)}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={adding()}
+                    onClick={() => {
+                      setAddOpen(false);
                     }}
                   >
                     {t(m.confirmCancel)}
