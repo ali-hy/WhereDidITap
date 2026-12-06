@@ -18,7 +18,7 @@ import type { RateLimiter } from "../platform/security/rateLimiter.js";
 import type { ErasureLog } from "../platform/storage/erasureLog.js";
 import type { ObjectStore } from "../platform/storage/objectStore.js";
 import { createAuthHook } from "./authHook.js";
-import { createGoogleOidc, type GoogleOidc } from "./googleOidc.js";
+import { createGoogleOidc, type GoogleEndpoints, type GoogleOidc } from "./googleOidc.js";
 import { registerGoogleCallbackRoute } from "./googleCallbackRouter.js";
 import { createSmtpEmailSender, type EmailSender } from "./emailSender.js";
 import { createIdentityEvents, type IdentityEvents } from "./eventsService.js";
@@ -86,6 +86,8 @@ export interface IdentityOverrides {
   commonPasswords?: ReadonlySet<string>;
   /** F-80: a replacement client; `null` turns Google sign-in off. */
   google?: GoogleOidc | null;
+  /** E2E only: the URLs the default client uses, pointing at the fake Google. */
+  googleEndpoints?: GoogleEndpoints;
   /** E2E only: supplied by identity/e2eSupport.ts; this file never imports the e2e files. */
   testRoutes?: (app: FastifyInstance, deps: IdentityDeps) => void;
 }
@@ -180,7 +182,12 @@ export function createIdentityModule(
         ? overrides.google
         : base.config.api?.googleSignIn === undefined
           ? null
-          : createGoogleOidc(base.config.api.googleSignIn),
+          : createGoogleOidc(base.config.api.googleSignIn, {
+              ...(overrides.googleEndpoints === undefined
+                ? {}
+                : { endpoints: overrides.googleEndpoints }),
+              clock: base.clock,
+            }),
   };
 
   const testRoutes = overrides.testRoutes;
