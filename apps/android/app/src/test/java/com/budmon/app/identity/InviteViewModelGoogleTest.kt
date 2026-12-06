@@ -4,7 +4,8 @@
 // acceptInvitationWithGoogle's body is AuthRepositoryGoogleTest.
 // Setup: a MockK AuthRepository (preview, options, Google calls), the real OutboxOwnerGuard over a MockK
 // OutboxDao (empty) and relaxed MockK TokenStore and OutboxRepository, a FakeGoogleClient;
-// Dispatchers.setMain(StandardTestDispatcher).
+// Dispatchers.setMain(StandardTestDispatcher); the default locale pinned to en-EG (F-212's default
+// currency comes from it), restored after each test.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity
 
@@ -36,10 +37,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.Instant
+import java.util.Locale
 
 private const val TICKET = "bmt_signup-ticket-0123456789abcdefABCDEF"
 private const val GOOGLE_EMAIL = "mona.h@gmail.example"
@@ -77,10 +80,17 @@ class InviteViewModelGoogleTest {
     private val guard = OutboxOwnerGuard(dao, tokenStore, outbox, repository)
     private val google = FakeGoogleClient()
     private val activity = anyActivity()
+    private val savedLocale = Locale.getDefault()
+
+    @Before
+    fun pinLocale() {
+        Locale.setDefault(Locale.forLanguageTag("en-EG"))
+    }
 
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        Locale.setDefault(savedLocale)
     }
 
     /** A view model on the join screen for [token]. */

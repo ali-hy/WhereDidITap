@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -105,7 +106,7 @@ class SignInRouteOneTapTest {
         compose.onNodeWithText("another screen").assertExists()
         shown = true
         compose.waitForIdle()
-        compose.onNodeWithText(context.getString(R.string.signin_title)).assertExists()
+        compose.onNode(isHeading() and hasText(context.getString(R.string.signin_title))).assertExists()
 
         assertEquals(listOf(FakeGoogleClient.Call(GOOGLE_NONCE, oneTap = true)), google.calls.toList())
     }
