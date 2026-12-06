@@ -10,7 +10,10 @@
 //   reads the started flow (URL, state, nonce, challenge, binding cookie).
 // - runWebFlow(g, opts): start → fake Google code → callback → complete, asserting the first two.
 // - googleNonce / googleAndroid / runAndroidFlow: the Android path (F-84, F-85).
+// - holdNextToken(g, claims) (A-125): holds the fake's next token response open until released.
+// - onOtherConnection / answeredWithoutLockWait (A-125): see F-82 from outside the API's pool.
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import type { Temporal } from "@budmon/shared";
 import { fixedClock } from "@budmon/shared";
 import { expect } from "vitest";
@@ -337,6 +340,107 @@ export async function runAndroidFlow(
     opts.session === undefined ? {} : { session: opts.session },
   );
   return { nonce, idToken, res };
+}
+
+export interface HeldToken {
+  /** Resolves when the token request reaches the fake (the callback is mid-exchange). */
+  readonly reached: Promise<void>;
+  /** Lets the held response through: a successful exchange for the claims given. */
+  release(): void;
+}
+
+/**
+ * A-125 (TP-6.42): the fake's next token response, held open until `release()`; it then answers
+ * with an ID token for `claims` (the code is ignored). The token request is recorded as usual.
+ */
+export function holdNextToken(g: GoogleApi, claims: FakeIdToken): HeldToken {
+  let reach = (): void => undefined;
+  let release = (): void => undefined;
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  g.fake.answerNextToken(async () => {
+    reach();
+    await gate;
+    return Response.json({
+      access_token: "ya29.fake-access",
+      expires_in: 3599,
+      id_token: g.fake.idToken(claims),
+      scope: "openid email profile",
+      token_type: "Bearer",
+    });
+  });
+  return {
+    reached,
+    release: () => {
+      release();
+    },
+  };
+}
+
+/**
+ * Waits until `held` is reached; fails if `pending` (the callback) answers first, as it then
+ * never made the token request.
+ */
+export async function untilReached(held: HeldToken, pending: Promise<unknown>): Promise<void> {
+  await Promise.race([
+    held.reached,
+    pending.then(() => {
+      throw new Error("the callback answered without reaching the token request");
+    }),
+  ]);
+}
+
+/**
+ * Runs `fn` in a transaction on a connection of the test database's own pool (not the API's),
+ * then commits; rolls back if `fn` throws.
+ */
+export async function onOtherConnection<T>(
+  g: IdentityApi,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await g.testDb.database.pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * `pending`'s answer. Fails as soon as a backend of the test database waits on a row lock while
+ * `pending` is unsettled (it would wait for a held callback), or after 10 s.
+ */
+export async function answeredWithoutLockWait<T>(
+  g: IdentityApi,
+  pending: Promise<T>,
+  what: string,
+): Promise<T> {
+  let settled = false;
+  const isSettled = (): boolean => settled;
+  const done = pending.finally(() => {
+    settled = true;
+  });
+  const quiet = done.then(
+    () => undefined,
+    () => undefined,
+  );
+  for (let i = 0; i < 400 && !isSettled(); i += 1) {
+    const { rows } = await g.testDb.database.handle.executeSql(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND wait_event IN ('transactionid', 'tuple')`,
+    );
+    if (!isSettled() && Number(rows[0]?.["n"]) > 0) throw new Error(`${what} waits on a row lock`);
+    await Promise.race([quiet, new Promise((resolve) => setTimeout(resolve, 25))]);
+  }
+  if (!isSettled()) throw new Error(`${what} is still pending after 10 s`);
+  return done;
 }
 
 /** base64url(sha256(s)): PKCE's S256 transform. */
