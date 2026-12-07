@@ -221,9 +221,15 @@ export function GoogleSection(): JSX.Element {
                         when={me().hasPassword}
                         fallback={
                           <>
-                            <p class="text-fg">{t(m.googleNeedPassword)}</p>
+                            <p id="security-google-need-password" class="text-fg">
+                              {t(m.googleNeedPassword)}
+                            </p>
                             <div data-button-row>
-                              <Button variant="secondary" onClick={requestAddPassword}>
+                              <Button
+                                variant="secondary"
+                                aria-describedby="security-google-need-password"
+                                onClick={requestAddPassword}
+                              >
                                 {t(m.passwordAdd)}
                               </Button>
                             </div>
