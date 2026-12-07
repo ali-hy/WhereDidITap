@@ -26,7 +26,10 @@ export function clearResume(): void {
   }
 }
 
-/** True once, when the stored action matches, for the same user, and is fresh. Always removes the key. */
+/**
+ * True once, when the stored action matches, for the same user, and is fresh.
+ * Removes the key, except a fresh valid intent for another action stays.
+ */
 export function takeResume(action: ResumeAction, userId: string | undefined): boolean {
   let raw: string | null;
   try {
@@ -35,34 +38,27 @@ export function takeResume(action: ResumeAction, userId: string | undefined): bo
     return false;
   }
   if (raw === null) return false;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = null;
+  }
+  const stored =
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const valid =
+    typeof stored.action === "string" &&
+    ACTIONS.includes(stored.action) &&
+    typeof stored.userId === "string" &&
+    typeof stored.at === "number";
+  const age = valid ? Date.now() - (stored.at as number) : -1;
+  const fresh = age >= 0 && age < RESUME_TTL_MS;
+  if (valid && fresh && stored.action !== action) return false;
   // Single use: if the key can't be removed, nothing resumes.
   try {
     sessionStorage.removeItem(RESUME_KEY);
   } catch {
     return false;
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return false;
-  }
-  if (typeof value !== "object" || value === null) return false;
-  const stored = value as Record<string, unknown>;
-  if (
-    typeof stored.action !== "string" ||
-    !ACTIONS.includes(stored.action) ||
-    typeof stored.userId !== "string" ||
-    typeof stored.at !== "number"
-  ) {
-    return false;
-  }
-  const age = Date.now() - stored.at;
-  return (
-    userId !== undefined &&
-    stored.action === action &&
-    stored.userId === userId &&
-    age >= 0 &&
-    age < RESUME_TTL_MS
-  );
+  return valid && fresh && userId !== undefined && stored.userId === userId;
 }

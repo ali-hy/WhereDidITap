@@ -160,6 +160,8 @@ export function PasswordSection(): JSX.Element {
 
   /** Back from a Google step-up: reopens the empty add form only if the step-up still stands. */
   const resumeAdd = async (): Promise<void> => {
+    if (addOpening()) return;
+    setAddOpening(true);
     try {
       const me = await queryClient.query({
         queryKey: ["me"],
@@ -177,6 +179,8 @@ export function PasswordSection(): JSX.Element {
       setAddOpen(true);
     } catch (e) {
       failToast(e, "read");
+    } finally {
+      setAddOpening(false);
     }
   };
 
