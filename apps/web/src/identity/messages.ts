@@ -769,6 +769,10 @@ export const identityMessages = defineMessages({
     id: "signin.or",
     defaultMessage: "or",
   },
+  signinGoogleHint: {
+    id: "signin.googleHint",
+    defaultMessage: "Signed up with Google? Use Continue with Google.",
+  },
   googleCancelled: {
     id: "google.cancelled",
     defaultMessage: "Google sign-in was cancelled.",
@@ -820,6 +824,10 @@ export const identityMessages = defineMessages({
   setupGoogleAs: {
     id: "setup.googleAs",
     defaultMessage: "You'll sign in with Google as {email}.",
+  },
+  setupBack: {
+    id: "setup.back",
+    defaultMessage: "Choose another way",
   },
   setupTicketExpired: {
     id: "setup.ticketExpired",

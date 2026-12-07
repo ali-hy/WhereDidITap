@@ -11,7 +11,7 @@ import { SignedOutColumn } from "../../ui/SignedOutColumn.js";
 import { TextField } from "../../ui/TextField.js";
 import { setDocumentTitle } from "../../ui/a11y.js";
 import { FormErrorSummary } from "../../ui/forms.js";
-import { GoogleButton } from "../components/GoogleButton.js";
+import { GoogleButton, useGoogleMethod } from "../components/GoogleButton.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { takeGoogleNotice } from "../googleReturn.js";
 import { errorParamView, noticeView, type NoticeView } from "../googleNoticeView.js";
@@ -50,6 +50,11 @@ export function SignInPage(): JSX.Element {
     error?: unknown;
   } = useSearch({ strict: false });
   const gate = createRateLimitGate();
+  const googleMethod = useGoogleMethod();
+  const googleOffered = (): boolean => {
+    const g = googleMethod.data?.google;
+    return g === "available" || g === "this_computer_only";
+  };
 
   const [email, setEmail] = createSignal(lastEmail());
   const [password, setPassword] = createSignal("");
@@ -182,9 +187,14 @@ export function SignInPage(): JSX.Element {
             {t(m.googleCancelled)}
           </p>
         </Show>
-        <p class="text-fg-muted">{t(m.signinInviteOnly)}</p>
         <FormErrorSummary messages={summary()} />
         <RateLimitNotice secondsLeft={gate.blockedFor()} />
+        <GoogleButton
+          intent="sign_in"
+          returnTo={next()}
+          withSeparator
+          onError={googleStartFailed}
+        />
         <TextField
           id={FIELD.email}
           type="email"
@@ -234,15 +244,11 @@ export function SignInPage(): JSX.Element {
             {t(m.signinSubmit)}
           </Button>
         </div>
+        <Show when={googleOffered()}>
+          <p class="text-fg-muted">{t(m.signinGoogleHint)}</p>
+        </Show>
+        <p class="text-fg-muted">{t(m.signinInviteOnly)}</p>
       </form>
-      <div class="mt-4 flex flex-col gap-4">
-        <GoogleButton
-          intent="sign_in"
-          returnTo={next()}
-          withSeparator
-          onError={googleStartFailed}
-        />
-      </div>
       <p class="mt-4">
         <Link to="/privacy">{t(m.signinPrivacy)}</Link>
       </p>

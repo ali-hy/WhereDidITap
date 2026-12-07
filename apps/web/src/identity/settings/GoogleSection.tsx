@@ -130,6 +130,7 @@ export function GoogleSection(): JSX.Element {
       if (app.kind === "defined" && (app.key === "NOT_FOUND" || app.key === "PASSWORD_REQUIRED")) {
         setOpen(false);
         await refresh();
+        document.getElementById("security-google-title")?.focus();
         return;
       }
       const { descriptor, values } = identityErrorMessage(app, "mutation");

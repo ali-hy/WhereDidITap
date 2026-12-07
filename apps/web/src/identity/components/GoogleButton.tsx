@@ -11,23 +11,29 @@ export interface GoogleButtonProps {
   intent: "sign_in" | "sign_up";
   invitationToken?: string;
   returnTo: string;
-  /** Puts "or" above the button (sign-in). */
+  /** Puts "or" below the button and its note (sign-in). */
   withSeparator?: boolean;
   /** Called with the failure of `auth.googleStart`; the page shows it. */
   onError: (e: AppError) => void;
 }
 
-export function GoogleButton(props: GoogleButtonProps): JSX.Element {
-  const { t } = useI18n();
+/** The `auth.methods` query; its `data.google` says whether Google is offered. */
+export function useGoogleMethod() {
   const api = useApi();
-  const [starting, setStarting] = createSignal(false);
-  const methods = createQuery(() => ({
+  return createQuery(() => ({
     queryKey: ["auth", "methods"],
     queryFn: () => api.auth.methods({}),
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   }));
+}
+
+export function GoogleButton(props: GoogleButtonProps): JSX.Element {
+  const { t } = useI18n();
+  const api = useApi();
+  const [starting, setStarting] = createSignal(false);
+  const methods = useGoogleMethod();
 
   const start = async (): Promise<void> => {
     if (starting()) return;
@@ -49,9 +55,6 @@ export function GoogleButton(props: GoogleButtonProps): JSX.Element {
   return (
     <Show when={methods.data?.google !== undefined && methods.data.google !== "unavailable"}>
       <div class="flex flex-col gap-2">
-        <Show when={props.withSeparator === true}>
-          <p class="text-center text-fg-muted">{t(m.signinOr)}</p>
-        </Show>
         <Button
           variant="secondary"
           icon="google"
@@ -63,6 +66,9 @@ export function GoogleButton(props: GoogleButtonProps): JSX.Element {
         </Button>
         <Show when={methods.data?.google === "this_computer_only"}>
           <p class="text-sm text-fg-muted">{t(m.googleThisComputerOnly)}</p>
+        </Show>
+        <Show when={props.withSeparator === true}>
+          <p class="text-center text-fg-muted">{t(m.signinOr)}</p>
         </Show>
       </div>
     </Show>

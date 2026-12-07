@@ -32,7 +32,7 @@ import {
   deviceTimeZone,
   timeZoneOptions,
 } from "../defaults.js";
-import { GoogleButton } from "../components/GoogleButton.js";
+import { GoogleButton, useGoogleMethod } from "../components/GoogleButton.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { noticeView } from "../googleNoticeView.js";
 import { takeGoogleNotice, type GoogleNotice } from "../googleReturn.js";
@@ -164,6 +164,8 @@ export function InvitePage(): JSX.Element {
   const api = useApi();
   const session = useSession();
   const navigate = useNavigate();
+  // Loads the methods up front, so going back to join from set-up sends no request.
+  useGoogleMethod();
 
   const [view, setView] = createSignal<View>({ name: "checking" });
   const [preview, setPreview] = createSignal<Preview | null>(null);
@@ -172,6 +174,26 @@ export function InvitePage(): JSX.Element {
   // Join's error area (F-159, S-6): a summary entry and the cancelled status line.
   const [joinSummary, setJoinSummary] = createSignal<{ text: string }[]>([]);
   const [joinCancelled, setJoinCancelled] = createSignal(false);
+  // Set-up's values live here so they survive leaving and reopening set-up (A-126).
+  const [name, setName] = createSignal("");
+  const [password, setPassword] = createSignal("");
+  const [currency, setCurrency] = createSignal<string | null>(null);
+  const [zone, setZone] = createSignal<string | null>(null);
+  const [language, setLanguage] = createSignal<string | null>(null);
+  const zones = timeZoneOptions(Temporal.Now.instant());
+  const form: SetupValues = {
+    name,
+    setName,
+    password,
+    setPassword,
+    currency,
+    setCurrency,
+    zone,
+    setZone,
+    language,
+    setLanguage,
+    zones,
+  };
   // A Google outcome from F-161, applied once when the preview settles.
   let pendingNotice: GoogleNotice | null = takeGoogleNotice();
 
@@ -267,6 +289,11 @@ export function InvitePage(): JSX.Element {
   const begin = async (): Promise<void> => {
     sequence += 1;
     const mine = sequence;
+    setName("");
+    setPassword("");
+    setCurrency(null);
+    setZone(null);
+    setLanguage(null);
     const fromFragment = readFragmentToken("t");
     const state = await session.ready();
     if (mine !== sequence) return;
@@ -345,6 +372,13 @@ export function InvitePage(): JSX.Element {
         return;
       }
     }
+    // Defaults fill only what's still unset; the Google name only a blank name.
+    if (currency() === null) {
+      setCurrency(defaultCurrencyFor(navigator.language, options().currencies));
+    }
+    if (zone() === null) setZone(defaultTimeZone(deviceTimeZone(), zones));
+    if (language() === null) setLanguage(options().locales.includes(locale()) ? locale() : "en");
+    if (name().trim() === "") setName(googleSignUp()?.suggestedName ?? "");
     setView({ name: "setup" });
   };
 
@@ -444,10 +478,11 @@ export function InvitePage(): JSX.Element {
         <Match when={view().name === "setup"}>
           <SetupForm
             ticket={googleSignUp()}
+            form={form}
             onBackToJoin={(text) => {
               setGoogleSignUp(null);
               setJoinCancelled(false);
-              setJoinSummary([{ text }]);
+              setJoinSummary(text === undefined ? [] : [{ text }]);
               setView({ name: "join" });
             }}
             preview={preview()}
@@ -548,10 +583,25 @@ function ProblemView(props: {
   );
 }
 
+interface SetupValues {
+  name: () => string;
+  setName: (v: string) => void;
+  password: () => string;
+  setPassword: (v: string) => void;
+  currency: () => string | null;
+  setCurrency: (v: string | null) => void;
+  zone: () => string | null;
+  setZone: (v: string | null) => void;
+  language: () => string | null;
+  setLanguage: (v: string | null) => void;
+  zones: readonly { id: string; label: string }[];
+}
+
 function SetupForm(props: {
   ticket: GoogleSignUp | null;
-  /** Back to join with `text` in its error area (the Google ticket is gone). */
-  onBackToJoin: (text: string) => void;
+  form: SetupValues;
+  /** Back to join with `text` (or nothing) in its error area; the Google ticket is gone. */
+  onBackToJoin: (text?: string) => void;
   preview: Preview | null;
   options: Options;
   token: string;
@@ -563,28 +613,20 @@ function SetupForm(props: {
   const { t, locale } = useI18n();
   const api = useApi();
 
+  const { name, setName, password, setPassword, currency, setCurrency, zone, setZone } = props.form;
+  const { language, setLanguage, zones } = props.form;
   const names = new Intl.DisplayNames([locale()], { type: "currency" });
   const currencyOptions = (): ComboboxOption[] =>
     props.options.currencies.map((code) => ({
       value: code,
       label: `${code} – ${names.of(code) ?? code}`,
     }));
-  const zones = timeZoneOptions(Temporal.Now.instant());
   const zoneOptions: ComboboxOption[] = zones.map((z) => ({ value: z.id, label: z.label }));
   const languageNames = new Intl.DisplayNames([locale()], { type: "language" });
   const languageOptions = (): ComboboxOption[] =>
     props.options.locales.map((l) => ({ value: l, label: languageNames.of(l) ?? l }));
 
-  const [name, setName] = createSignal(props.ticket?.suggestedName ?? "");
-  const [password, setPassword] = createSignal("");
-  const [currency, setCurrency] = createSignal<string | null>(
-    defaultCurrencyFor(navigator.language, props.options.currencies),
-  );
   const device = deviceTimeZone();
-  const [zone, setZone] = createSignal<string | null>(defaultTimeZone(device, zones));
-  const [language, setLanguage] = createSignal<string | null>(
-    props.options.locales.includes(locale()) ? locale() : "en",
-  );
   const [errors, setErrors] = createSignal<Record<string, string | undefined>>({});
   const [summary, setSummary] = createSignal<{ fieldId?: string; text: string }[]>([]);
   const [busy, setBusy] = createSignal(false);
@@ -643,6 +685,14 @@ function SetupForm(props: {
       default:
         return undefined;
     }
+  };
+
+  /** The Google email, when it differs from the invited one. */
+  const googleLine = (): string | undefined => {
+    const google = props.ticket?.googleEmail;
+    if (google === undefined) return undefined;
+    const invited = props.preview?.email ?? "";
+    return google.trim().toLowerCase() === invited.trim().toLowerCase() ? undefined : google;
   };
 
   const submit = async (e: SubmitEvent): Promise<void> => {
@@ -751,23 +801,19 @@ function SetupForm(props: {
       <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
         {t(m.setupTitle)}
       </h1>
-      <Show
-        when={props.ticket}
-        fallback={
-          <Show when={props.preview}>
-            {(p) => (
-              <p class="text-fg-muted [overflow-wrap:anywhere]">
-                <bdi dir="ltr">{p().email}</bdi>
-              </p>
-            )}
-          </Show>
-        }
-      >
-        {(ticket) => (
+      <Show when={props.preview}>
+        {(p) => (
+          <p class="text-fg-muted [overflow-wrap:anywhere]">
+            <bdi dir="ltr">{p().email}</bdi>
+          </p>
+        )}
+      </Show>
+      <Show when={googleLine()}>
+        {(email) => (
           <p class="text-fg-muted [overflow-wrap:anywhere]">
             <EmailSentence
               parts={splitAtSlot(t(m.setupGoogleAs, { email: SLOT }))}
-              email={ticket().googleEmail}
+              email={email()}
             />
           </p>
         )}
@@ -844,6 +890,18 @@ function SetupForm(props: {
       <div data-button-row>
         <Button variant="primary" type="submit" fullWidth busy={busy()}>
           {t(m.setupSubmit)}
+        </Button>
+      </div>
+      <div>
+        <Button
+          variant="tertiary"
+          type="button"
+          onClick={() => {
+            if (busy()) return;
+            props.onBackToJoin();
+          }}
+        >
+          {t(m.setupBack)}
         </Button>
       </div>
     </form>
