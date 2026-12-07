@@ -20,6 +20,7 @@ import { ResetPasswordPage } from "./identity/pages/ResetPasswordPage.js";
 import { SignInPage } from "./identity/pages/SignInPage.js";
 import { TwoStepPage } from "./identity/pages/TwoStepPage.js";
 import { TwoStepSetupPage } from "./identity/settings/TwoStepSetupPage.js";
+import { ProfilePage } from "./identity/settings/ProfilePage.js";
 import { SecurityPage } from "./identity/settings/SecurityPage.js";
 import { SettingsHome } from "./identity/settings/SettingsHome.js";
 import { SettingsLayout } from "./identity/settings/SettingsLayout.js";
@@ -195,6 +196,11 @@ export async function createAppRouter(opts: { session: SessionStore }) {
     path: "/",
     component: SettingsHome,
   });
+  const profileRoute = createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "/profile",
+    component: ProfilePage,
+  });
   const securityRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: "/security",
@@ -261,7 +267,12 @@ export async function createAppRouter(opts: { session: SessionStore }) {
   const children: AnyRoute[] = [
     signedIn.addChildren([
       indexRoute,
-      settingsRoute.addChildren([settingsHomeRoute, securityRoute, twoStepSetupRoute]),
+      settingsRoute.addChildren([
+        settingsHomeRoute,
+        profileRoute,
+        securityRoute,
+        twoStepSetupRoute,
+      ]),
     ]),
     signedOut.addChildren([signInRoute, twoStepRoute, forgotPasswordRoute]),
     inviteRoute,

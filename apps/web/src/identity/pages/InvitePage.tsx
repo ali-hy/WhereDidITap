@@ -649,8 +649,10 @@ function SetupForm(props: {
   };
 
   const nameProblem = (): string | undefined => {
-    const n = length(name().trim());
+    const trimmed = name().trim();
+    const n = length(trimmed);
     if (n === 0) return t(m.profileNameRequired);
+    if (/\p{Cc}/u.test(trimmed)) return t(m.profileNameInvalidCharacters);
     return n > MAX_NAME ? t(m.profileNameTooLong) : undefined;
   };
   const passwordProblem = (): string | undefined => {
@@ -755,6 +757,7 @@ function SetupForm(props: {
         const nameMessage = (code: string | undefined): string => {
           if (code === "too_big") return t(m.profileNameTooLong);
           if (code === "too_small") return t(m.profileNameRequired);
+          if (code === "invalid_format") return t(m.profileNameInvalidCharacters);
           return t(messages.validationInvalid);
         };
         const fieldFor: Record<string, [string, (code: string | undefined) => string | undefined]> =

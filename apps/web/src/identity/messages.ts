@@ -850,4 +850,57 @@ export const identityMessages = defineMessages({
     id: "confirm.done",
     defaultMessage: "Confirmed. You can continue now.",
   },
+  profileNameInvalidCharacters: {
+    id: "profile.name.invalidCharacters",
+    defaultMessage: "Remove the hidden characters from your name.",
+  },
+  profileThemeLabel: {
+    id: "profile.theme.label",
+    defaultMessage: "Appearance",
+  },
+  profileThemeSystem: {
+    id: "profile.theme.system",
+    defaultMessage: "System",
+  },
+  profileThemeLight: {
+    id: "profile.theme.light",
+    defaultMessage: "Light",
+  },
+  profileThemeDark: {
+    id: "profile.theme.dark",
+    defaultMessage: "Dark",
+  },
+  profileThemeHint: {
+    id: "profile.theme.hint",
+    defaultMessage: "System follows your device's setting.",
+  },
+  profileSave: {
+    id: "profile.save",
+    defaultMessage: "Save changes",
+  },
+  profileSaved: {
+    id: "profile.saved",
+    defaultMessage: "Saved.",
+  },
+  profileEmailNote: {
+    id: "profile.emailNote",
+    defaultMessage: "Contact the administrator to change your email.",
+  },
+  profileCurrencyConfirm: {
+    id: "profile.currencyConfirm",
+    defaultMessage:
+      "Change base currency to {code}? Totals and budgets will be shown in {code}. Your accounts keep their own currencies.",
+  },
+  profileTimeZoneHint: {
+    id: "profile.timeZoneHint",
+    defaultMessage: "Dates of existing transactions won't change. 'Today' will follow {zone}.",
+  },
+  profileCurrencyChange: {
+    id: "profile.currencyChange",
+    defaultMessage: "Change currency",
+  },
+  settingsProfile: {
+    id: "settings.profile",
+    defaultMessage: "Profile & preferences",
+  },
 });

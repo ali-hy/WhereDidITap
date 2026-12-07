@@ -14,6 +14,15 @@ export function SettingsLayout(): JSX.Element {
         <ul class="flex flex-col gap-1">
           <li>
             <Link
+              to="/settings/profile"
+              class={LINK}
+              activeProps={{ class: `${LINK} bg-accent-tint text-on-accent-tint` }}
+            >
+              {t(m.settingsProfile)}
+            </Link>
+          </li>
+          <li>
+            <Link
               to="/settings/security"
               class={LINK}
               activeProps={{ class: `${LINK} bg-accent-tint text-on-accent-tint` }}

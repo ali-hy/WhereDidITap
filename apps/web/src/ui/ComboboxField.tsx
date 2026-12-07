@@ -80,7 +80,7 @@ export function ComboboxField(props: ComboboxFieldProps): JSX.Element {
           aria-invalid={props.error === undefined ? undefined : "true"}
         />
         <Combobox.Trigger
-          aria-label={props.label}
+          aria-label=""
           class="absolute inset-y-0 end-0 inline-flex min-w-11 items-center justify-center text-fg-muted"
         >
           <Combobox.Icon>
