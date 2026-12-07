@@ -28,7 +28,15 @@ export function registerGoogleCallbackRoute(app: FastifyInstance, deps: Identity
           },
           { ip: request.ip },
         ));
-      } catch {
+      } catch (err) {
+        // An unexpected failure is reported and logged; the visitor only sees the redirect.
+        const route = "/api/v1/auth/google/callback";
+        deps.reporter.report(err, { requestId: request.id, route, errorKey: "INTERNAL" });
+        deps.logger.error(
+          "request_failed",
+          { errorKey: "INTERNAL", requestId: request.id, route },
+          err,
+        );
         location = "/sign-in?error=google_failed";
       }
     }

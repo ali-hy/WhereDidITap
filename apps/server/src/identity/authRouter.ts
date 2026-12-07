@@ -110,9 +110,9 @@ export const authRouter = {
     return { authorizationUrl };
   }),
   googleComplete: publicProcedure.auth.googleComplete.handler(async ({ input, context }) => {
-    if (context.clientKind !== "web") throw new ForbiddenError();
     const req = reqInfoFrom(context, input);
     try {
+      if (context.clientKind !== "web") throw new ForbiddenError();
       const outcome = await completeGoogleWebFlow(
         context.container.identity.deps,
         {

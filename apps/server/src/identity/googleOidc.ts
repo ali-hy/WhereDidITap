@@ -107,7 +107,10 @@ export function createGoogleOidc(
       } catch {
         throw new GoogleError("unavailable");
       }
-      if (response.status >= 500) throw new GoogleError("unavailable");
+      if (response.status >= 500) {
+        await response.body?.cancel();
+        throw new GoogleError("unavailable");
+      }
       let json: unknown = null;
       try {
         json = await response.json();

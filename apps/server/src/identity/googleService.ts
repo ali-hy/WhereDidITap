@@ -188,12 +188,25 @@ export async function startGoogleWebFlow(
 
 type CallbackOutcome = "ok" | "cancelled" | "failed" | "unavailable";
 
-/** F-82: Google's redirect back. Every path returns a location; it never throws. */
+type CallbackResult = { location: string; outcome?: CallbackOutcome };
+
+/** F-82: Google's redirect back. Returns a location; throws only on an unexpected failure. */
 export async function handleGoogleCallback(
   deps: IdentityDeps,
   q: { code: string | null; state: string | null; error: string | null },
   req: { ip: string },
 ): Promise<{ location: string }> {
+  const { location, outcome } = await runGoogleCallback(deps, q, req);
+  // Logged once, after the transactions have committed.
+  if (outcome !== undefined) deps.logger.info("google_callback", { outcome });
+  return { location };
+}
+
+async function runGoogleCallback(
+  deps: IdentityDeps,
+  q: { code: string | null; state: string | null; error: string | null },
+  req: { ip: string },
+): Promise<CallbackResult> {
   try {
     await hitLimits(deps, [{ limiter: "google.ip", subject: req.ip }]);
   } catch (e) {
@@ -202,11 +215,11 @@ export async function handleGoogleCallback(
     }
     throw e;
   }
-  const done = (outcome: CallbackOutcome, location: string): { location: string } => {
-    deps.logger.info("google_callback", { outcome });
-    return { location };
-  };
-  const unknownFlow = (): { location: string } => done("failed", "/sign-in?error=google_failed");
+  const done = (outcome: CallbackOutcome, location: string): CallbackResult => ({
+    location,
+    outcome,
+  });
+  const unknownFlow = (): CallbackResult => done("failed", "/sign-in?error=google_failed");
 
   const state = parseToken("state", q.state);
   const cfg = deps.config.api?.googleSignIn;
@@ -223,7 +236,7 @@ export async function handleGoogleCallback(
   };
   const first = await withTransaction(
     deps.database,
-    async (tx): Promise<{ location: string } | Claimed> => {
+    async (tx): Promise<CallbackResult | Claimed> => {
       const challenge = await challengesRepo.findByTokenHashForUpdate(
         tx,
         "google_web",
