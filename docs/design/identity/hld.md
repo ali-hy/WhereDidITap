@@ -2,7 +2,7 @@
 module: identity
 doc: hld
 status: approved # draft | in-review | approved
-version: 0.14
+version: 0.15
 author: planner
 approved_by: main conversation on the owner's behalf (delegation 2026-10-07, "auto approve the hlds as well just keep going"); the owner reviewed and confirmed every flagged decision on 2026-11-14; plan re-review passed 2026-11-14
 approved_on: 2026-11-14
@@ -33,6 +33,7 @@ Sources: [spec summary](../../product/spec-summary.md) v0.11 (`fc5081b`) §4.1 (
 | 0.12    | 2026-11-15 | Amended during implementation of identity: LLD A-26, the owner's answer to A-23. The brand is **wDit**; §4.9's name rule is simplified (screens don't name it; emails, the tab title and the privacy notice do) and the email subjects return to their earlier wording with "wDit". Approval stands. |
 | 0.13    | 2026-11-17 | Doc correction during implementation of identity (LLD A-91): J-3 and J-14 say "This account has been closed.", the catalog's text, since screens don't name the product (UX-D13, A-23). No decision changes. Approval stands. |
 | 0.14    | 2026-12-05 | Amended during implementation of identity: LLD A-119 (S-5 QA), each item confirmed by the owner 2026-12-05. D-5: a whitespace-only password is refused as too common. D-11 and J-8: `/reset-password` keeps its token for the browser tab for up to 30 minutes, so a reload or Back/Forward still works; a signed-in visitor is asked to sign out first. §4.9: wrong recovery code and step-up wrong-password texts, and the signed-in reset text. Approval stands. |
+| 0.15    | 2026-12-07 | Amended during implementation of identity: LLD A-131, A-132 and A-134 (S-6), each confirmed by the owner 2026-12-07. **J-15 and D-9 (A-131):** after a web Google step-up started from **Add a password**, the form reopens by itself on return, only for the same user, within the 10-minute window, while they still have no password; the intent is kept in the tab's session storage, never in the URL; the person still types and saves the password. Later sensitive actions follow the same rule when built. This replaces "nothing is resumed automatically after leaving the page". **J-2, J-19 and §4.9 (A-132):** the invitation page's "already used" message is its own two-sentence text ("This Google account is already used by another account. Use a different Google account or a password."); Settings and everywhere else keep the first sentence; "another Budmon account" becomes "another account" (screens don't name the product, A-23). **§4.4 S-1 (A-134):** the web remembers the last signed-in email in the browser after any successful sign-in, as Android does. Approval stands. |
 
 ## 1. Context and requirements
 
@@ -238,7 +239,7 @@ erDiagram
   - Server error after submit: the platform's J-1 wording. Retrying is safe: if the account was in fact created, the retry shows "Your account is ready. Sign in to continue." (D-10).
 
 **J-2 Sign-up with Google (US-3).** Steps 1 and 2 as J-1, then **Continue with Google**: web goes to Google's account chooser and back to `/auth/google` (D-6), which returns to **Set up your account** for the same invitation; Android shows the Credential Manager sheet. Budmon now holds a sign-up ticket for 30 minutes (D-6). **Set up your account** has the name prefilled from Google, no password field, and the line "You'll sign in with Google as {google email}." (shown only when it differs from the invited email). **Create account** → home first-run state.
-- *Goes wrong:* the user cancels at Google: back on **Join Budmon** with "Google sign-in was cancelled." That Google account already belongs to another Budmon user: "This Google account is already used by another Budmon account. Use a different Google account or a password." Google is unreachable: "Couldn't reach Google. Try again, or use a password." The Google address is banned: "This Google account can't be used with Budmon." The flow failed or timed out (state, nonce or hand-off invalid): "Google sign-in didn't complete. Try again." The 30-minute ticket expired before **Create account**: "Your Google sign-in timed out. Continue with Google again." (back to **Join Budmon**).
+- *Goes wrong:* the user cancels at Google: back on **Join Budmon** with "Google sign-in was cancelled." That Google account already belongs to another Budmon user: "This Google account is already used by another account. Use a different Google account or a password." (this page's own two-sentence text; elsewhere only the first sentence shows, §4.9) Google is unreachable: "Couldn't reach Google. Try again, or use a password." The Google address is banned: "This Google account can't be used with Budmon." The flow failed or timed out (state, nonce or hand-off invalid): "Google sign-in didn't complete. Try again." The 30-minute ticket expired before **Create account**: "Your Google sign-in timed out. Continue with Google again." (back to **Join Budmon**).
 
 **J-3 Sign in with email and password (US-2).**
 1. Signed-out users opening Budmon land on **Sign in**: Budmon wordmark, "Sign in to Budmon", **Continue with Google**, a divider "or", Email, Password, **Sign in**, links "Forgot password?" and, below, "Budmon is invite-only. Got an invitation? Open the link in the email." On Android the same screen also offers **I have an invitation link** (paste, D-23).
@@ -305,7 +306,13 @@ erDiagram
 
 **J-15 Confirm it's you (step-up, D-9).** A dialog (web) or sheet (Android) in front of sensitive actions: "Confirm it's you" with, depending on the user: "Code from your authenticator app" (when two-step is on; "Use a recovery code instead" link); otherwise Password; otherwise (Google-only, no two-step) **Continue with Google**. **Confirm**. Valid for 10 minutes for further sensitive actions on this device.
 - With a password or code, the dialog closes and the action that opened it continues by itself (the client retries the request that returned `CONFIRMATION_REQUIRED`).
-- With Google on the **web**, the page goes to Google and comes back to the same screen (the return path is kept in the flow, D-6) with the toast "Confirmed. You can continue now."; the user taps the action again (nothing is resumed automatically after leaving the page). On **Android** Credential Manager opens over the app and the action continues by itself.
+- With Google on the **web**, the page goes to Google and comes back to the same screen (the return path is kept in the flow, D-6) with the toast "Confirmed. You can continue now." What happens next depends on the action (v0.15, confirmed by the owner 2026-12-07):
+  - **Add a password (J-18):** its form opens again by itself. Only when the same user comes back, within the 10-minute confirmation window, and still has no password. The person still types the password and presses **Save password**; nothing is submitted for them. The browser remembers the pending action for that tab only (session storage), never in the URL, and forgets it once used, on any other outcome of the Google return, and on sign-out.
+  - **Later sensitive actions** follow the same rule when they're built (the form that the step-up interrupted reopens; nothing is submitted).
+  - **A page that asks for the confirmation as it opens** (turning on two-step, LLD A-100) carries on when it's shown again.
+  - **Otherwise** the user taps the action again.
+
+  On **Android** Credential Manager opens over the app and the action continues by itself.
 - *Goes wrong:* wrong password or code: inline, as in J-3/J-5; the Google account chosen isn't the one connected to Budmon: "Choose the Google account connected to Budmon ({google email})."; rate limit: platform J-3.
 
 **J-16 Owner bootstrap (US-11).** On a fresh installation the owner runs `budmon-local bootstrap-owner --email <address>` on the laptop (it executes the CLI command inside the running `api` container, D-21). It prints "Owner invitation created. Open this link within 7 days: https://<origin>/invite#t=…". **No email is sent** (D-21). The owner opens the link on the laptop (or copies it to the phone) and follows J-1 or J-2; the resulting user has the owner flag and unlimited invitations.
@@ -318,7 +325,7 @@ erDiagram
 - *Goes wrong:* as J-17.
 
 **J-19 Connecting Google (US-3).** S-10 → Google: "Not connected" → **Connect Google** → **Confirm it's you** → Google (web redirect back to S-10; Android sheet). Success: "Connected as {google email}", toast "Google sign-in connected.", email.
-- *Goes wrong:* that Google account is already linked to another Budmon user: "This Google account is already used by another Budmon account."; banned address: "This Google account can't be used with Budmon."; cancelled: "Google sign-in was cancelled."
+- *Goes wrong:* that Google account is already linked to another Budmon user: "This Google account is already used by another account."; banned address: "This Google account can't be used with Budmon."; cancelled: "Google sign-in was cancelled."
 
 **J-20 Disconnecting Google (US-3).** S-10 → Google → **Disconnect** → **Confirm it's you** → confirm dialog "Disconnect Google? You'll sign in with your email and password." **Disconnect**. Success: toast, email. No sessions are revoked.
 - *Goes wrong:* no password: **Disconnect** is replaced by "Add a password first, so you can still sign in." with **Add a password** (J-18).
@@ -549,7 +556,7 @@ Web routes (decided here, detailed in the LLD): `/sign-in`, `/sign-in/two-step`,
 
 | Screen | Empty | Loading | Error | Partial / a lot of data |
 | ------ | ----- | ------- | ----- | ----------------------- |
-| S-1 Sign in | Fields empty; email remembered from the last sign-in on this device (web: password manager; Android: last email in app storage). | **Sign in** shows a spinner and the form is read-only. Web boot: a blank page with the wordmark while the session is checked (≤ 1 request + 1 refresh); a browser that has never signed in skips the check and shows this screen at once (D-24). | Inline / form-level messages (J-3); unavailable: platform J-7. | Very long emails: the field scrolls; no truncation in error messages (email is bidi-isolated, P-D-38). |
+| S-1 Sign in | Fields empty; email remembered from the last sign-in on this device (web: the last email in this browser's storage, saved after any successful sign-in, plus the password manager; Android: last email in app storage; v0.15). | **Sign in** shows a spinner and the form is read-only. Web boot: a blank page with the wordmark while the session is checked (≤ 1 request + 1 refresh); a browser that has never signed in skips the check and shows this screen at once (D-24). | Inline / form-level messages (J-3); unavailable: platform J-7. | Very long emails: the field scrolls; no truncation in error messages (email is bidi-isolated, P-D-38). |
 | S-2 Two-step | Field empty, focused. | **Verify** spinner. | J-5 messages; timeout → S-1 with message. | Recovery codes left shown after use. |
 | S-3 Reset your password / Check your email | Email field empty (prefilled from S-1 if typed there). | **Send reset link** spinner. | Rate limit: platform J-3; network: platform J-7. "Send it again" is disabled with a countdown for 60 seconds. | Long emails wrap in the confirmation text (isolated). |
 | S-4 Choose a new password | Fields empty; second-factor field shown only when two-step is on (known from `auth.previewReset`). | "Checking your link…" while the token is previewed; **Save password** spinner. | Link invalid/expired/used or dead after 5 wrong codes: the form is replaced by the message and **Request new link**. | (Not applicable.) |
@@ -627,6 +634,7 @@ Remembered choices: last signed-in email per device; the last used sign-in metho
 | Sign-up ticket expired (`SIGNUP_TICKET_INVALID`) | "Your Google sign-in timed out. Continue with Google again." |
 | Google only from the laptop (stage 0) | "Works only in a browser on the computer that hosts this app." |
 | Google already used (`GOOGLE_ACCOUNT_IN_USE`) | "This Google account is already used by another account." |
+| Google already used, on the invitation page (`GOOGLE_ACCOUNT_IN_USE` during sign-up; v0.15, confirmed by the owner 2026-12-07) | "This Google account is already used by another account. Use a different Google account or a password." |
 | Google unreachable (`GOOGLE_UNAVAILABLE`) | "Couldn't reach Google. Try again, or use your password." |
 | Google cancelled | "Google sign-in was cancelled." |
 | Two-step prompt | "Enter the 6-digit code from your authenticator app." |
@@ -1115,12 +1123,12 @@ sequenceDiagram
   - **Mechanism:** the third option. `sessions.confirmed_at` is set at sign-in and by `me.confirm` (code or password) or `me.googleComplete`/`me.googleAndroid` with intent `confirm`. `requireConfirmed` accepts it for 10 minutes.
   - **Factor asked:** a TOTP or recovery code if two-step is on; otherwise the password; otherwise (Google-only, no two-step) a fresh Google ID token for the **linked** account (`iat` within 5 minutes).
   - **Actions:** change or add a password, connect or disconnect Google, turn two-step on, create new recovery codes, replace the authenticator, request an export, delete the account. Turning two-step off additionally needs a code in the request itself.
-  - **Resuming the action:** after a password or code, the client retries the request that got `CONFIRMATION_REQUIRED`. After a web Google step-up the page comes back to the stored return path with "Confirmed. You can continue now." and the user repeats the action. On Android the action resumes by itself.
+  - **Resuming the action:** after a password or code, the client retries the request that got `CONFIRMATION_REQUIRED`. After a web Google step-up the page comes back to the stored return path with "Confirmed. You can continue now."; a form-first action (today **Add a password**; later ones when they're built) reopens its form by itself for the same user, within the 10-minute window, while it still applies, remembered in the tab's session storage only, never in the URL (J-15; v0.15, confirmed by the owner 2026-12-07); the person still fills it in and submits it. A page that asks for the step-up as it opens carries on when shown again; any other action is repeated by the user. On Android the action resumes by itself.
 - **Rationale:**
   - Long-lived sessions (D-2) mean a stolen or unattended session is the realistic threat. Step-up keeps it from changing credentials, exfiltrating everything in one export, or deleting the account.
   - Asking for the strongest factor the user has is simplest to explain.
   - A fresh Google token for the linked account proves current control of that account, which is the most a Google-only user can offer (accepted).
-  - The page can't resume an action after leaving for Google without keeping action state in browser storage, so the user taps once more; that's simpler and safer.
+  - The page can't resume an action after leaving for Google without keeping action state in browser storage. Only the *intent to open a form* is kept (the action's name, the user and the time, in session storage for the tab), never a value the user typed, and it never submits anything, so the user still makes the change themselves. That saves a Google-only user from hunting for the button again, with no new risk (v0.15).
   - The 10-minute window avoids prompting twice during one settings visit.
 
 ### D-10: Invitations: email-bound, worker-issued tokens, stored expiry, allowance and cap enforced under a lock
