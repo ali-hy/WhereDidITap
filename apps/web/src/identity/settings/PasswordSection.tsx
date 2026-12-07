@@ -2,7 +2,17 @@
 // Add a password (J-18) for a user without one.
 import * as Dialog from "@kobalte/core/dialog";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createSignal, Match, on, createEffect, Show, Suspense, Switch, type JSX } from "solid-js";
+import {
+  createSignal,
+  Match,
+  on,
+  onMount,
+  createEffect,
+  Show,
+  Suspense,
+  Switch,
+  type JSX,
+} from "solid-js";
 import { useApi } from "../../api/ApiProvider.js";
 import { toAppError } from "../../api/errors.js";
 import { messages } from "../../i18n/messages.js";
@@ -16,6 +26,8 @@ import { requestConfirmation, withConfirmation } from "../components/ConfirmItsY
 import { identityErrorMessage } from "../errorMessages.js";
 import { identityMessages as m } from "../messages.js";
 import { newPasswordProblem, weakPasswordMessage } from "../passwordRules.js";
+import { useSession } from "../session/SessionProvider.js";
+import { clearResume, rememberResume, takeResume } from "./resumeAfterConfirm.js";
 
 const OVERLAY = "fixed inset-0 bg-fg/40";
 const CONTENT =
@@ -34,6 +46,7 @@ export function PasswordSection(): JSX.Element {
   const { t, locale } = useI18n();
   const api = useApi();
   const queryClient = useQueryClient();
+  const session = useSession();
   // Shown from a recent `me` (stale after 30 s, §8.1); the step-up's fresh read doesn't touch it.
   const status = createQuery(() => ({
     queryKey: ["security", "password"],
@@ -63,12 +76,16 @@ export function PasswordSection(): JSX.Element {
   const [addSummary, setAddSummary] = createSignal<{ text: string }[]>([]);
   // The button that opened the dialog; focus goes back to it on close.
   let opener: HTMLElement | undefined;
+  // The section's own Add a password button, where focus returns after a resumed dialog.
+  let addButton: HTMLElement | undefined;
 
   const restoreFocus = (e: Event): void => {
     e.preventDefault();
     (opener?.isConnected === true
       ? opener
-      : document.getElementById("security-password-title")
+      : addButton?.isConnected === true
+        ? addButton
+        : document.getElementById("security-password-title")
     )?.focus();
   };
 
@@ -122,8 +139,13 @@ export function PasswordSection(): JSX.Element {
         return;
       }
       if (me.confirmedUntil === null) {
-        const confirmed = await requestConfirmation(me.twoStep.enabled ? "two_step" : "google");
-        if (!confirmed) return;
+        const factor = me.twoStep.enabled ? "two_step" : "google";
+        if (factor === "google") rememberResume("add_password", me.id);
+        const confirmed = await requestConfirmation(factor);
+        if (!confirmed) {
+          clearResume();
+          return;
+        }
       }
       setAddPassword("");
       setAddError(undefined);
@@ -135,6 +157,32 @@ export function PasswordSection(): JSX.Element {
       setAddOpening(false);
     }
   };
+
+  /** Back from a Google step-up: reopens the empty add form only if the step-up still stands. */
+  const resumeAdd = async (): Promise<void> => {
+    try {
+      const me = await queryClient.query({
+        queryKey: ["me"],
+        queryFn: () => api.me.get(),
+        staleTime: 0,
+      });
+      if (me.hasPassword) {
+        await queryClient.invalidateQueries({ queryKey: ["security", "password"] });
+        return;
+      }
+      if (me.confirmedUntil === null) return;
+      setAddPassword("");
+      setAddError(undefined);
+      setAddSummary([]);
+      setAddOpen(true);
+    } catch (e) {
+      failToast(e, "read");
+    }
+  };
+
+  onMount(() => {
+    if (takeResume("add_password", session.me()?.id)) void resumeAdd();
+  });
 
   createEffect(
     on(
@@ -313,6 +361,9 @@ export function PasswordSection(): JSX.Element {
                         <Button
                           variant="secondary"
                           busy={addOpening()}
+                          ref={(el) => {
+                            addButton = el;
+                          }}
                           onClick={(e) => {
                             opener = e.currentTarget as HTMLElement;
                             void beginAdd();

@@ -14,6 +14,7 @@ import { setGoogleSignUp } from "../googleSignUp.js";
 import { identityMessages as m } from "../messages.js";
 import { readFragmentValues } from "../session/fragment.js";
 import { useSession } from "../session/SessionProvider.js";
+import { clearResume } from "../settings/resumeAfterConfirm.js";
 
 const HANDOFF = /^bmh_[A-Za-z0-9_-]{43}$/;
 
@@ -52,6 +53,7 @@ export function GoogleReturnPage(): JSX.Element {
 
     /** A failure: a notice for the sign-in or invitation page, or a toast when signed in. */
     const fail = async (notice: GoogleNotice): Promise<void> => {
+      clearResume();
       if (signedIn) {
         await go(takeGoogleReturn());
         toastFailure(notice);
@@ -76,6 +78,8 @@ export function GoogleReturnPage(): JSX.Element {
       const result = signedIn
         ? await api.me.googleComplete({ handoff: h, tokenDelivery: "cookie" })
         : await api.auth.googleComplete({ handoff: h, tokenDelivery: "cookie" });
+      // Only a confirmed step-up keeps the pending "reopen" intent.
+      if (result.status !== "confirmed") clearResume();
       switch (result.status) {
         case "signed_in": {
           await session.markSignedIn();
