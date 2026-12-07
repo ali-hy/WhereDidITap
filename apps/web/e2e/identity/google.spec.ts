@@ -9,7 +9,7 @@
 // - "Google" is §10.1's fake: its authorize route reads the `e2e_google_account` cookie (base64url
 //   JSON { sub, email, emailVerified, name }, or with "cancel": true) set on the web origin.
 import { createPublicKey, randomUUID, verify, type JsonWebKey } from "node:crypto";
-import type { APIRequestContext, Locator } from "@playwright/test";
+import type { APIRequestContext, Locator, Route } from "@playwright/test";
 import {
   catalogText,
   createInvitation,
@@ -249,6 +249,12 @@ test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155
   const privacy = (page: Page): Locator =>
     page.getByRole("link", { name: catalogText("Privacy notice") });
 
+  /** Matches a POST request to `path`. */
+  const isPostRequest =
+    (path: string) =>
+    (r: { url(): string; method(): string }): boolean =>
+      new URL(r.url()).pathname === path && r.method() === "POST";
+
   /** Every POST the page sends to `path` from now on. */
   function recordPosts(page: Page, path: string): string[] {
     const sent: string[] = [];
@@ -357,6 +363,61 @@ test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155
       main(page).getByRole("button", { name: catalogText("Use a password") }),
     );
     await expect(orText(page)).toHaveCount(0);
+  });
+
+  test("TP-6.46x: while auth.methods is loading → the form shows, with no Continue with Google, no 'or' and no hint; once it answers available, all three show (F-155)", async ({
+    page,
+  }) => {
+    const held: Route[] = [];
+    await page.route("**/api/v1/auth/methods", (route) => {
+      held.push(route);
+    });
+
+    await page.goto("/sign-in");
+    await expect.poll(() => held.length).toBe(1);
+
+    await expect(emailField(page)).toBeVisible();
+    await expect(signInButton(page)).toBeVisible();
+    await expect(googleButton(page)).toHaveCount(0);
+    await expect(orText(page)).toHaveCount(0);
+    await expect(hint(page)).toHaveCount(0);
+
+    await held[0]?.fulfill({ status: 200, json: { password: true, google: "available" } });
+    await expect(googleButton(page)).toBeVisible();
+    await expect(orText(page)).toBeVisible();
+    await expect(hint(page)).toBeVisible();
+  });
+
+  test("TP-6.46x: auth.methods failing with 500 → the form shows, with no Continue with Google, no 'or' and no hint (F-155)", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/auth/methods", (route) =>
+      route.fulfill({
+        status: 500,
+        json: { defined: true, code: "INTERNAL", status: 500, message: "Internal error" },
+      }),
+    );
+    const finished = page.waitForEvent("requestfinished", isPostRequest("/api/v1/auth/methods"));
+
+    await page.goto("/sign-in");
+    await finished;
+    // Two frames after the failed answer, so the query's error state has rendered.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve();
+            });
+          }),
+        ),
+    );
+
+    await expect(emailField(page)).toBeVisible();
+    await expect(signInButton(page)).toBeVisible();
+    await expect(googleButton(page)).toHaveCount(0);
+    await expect(orText(page)).toHaveCount(0);
+    await expect(hint(page)).toHaveCount(0);
   });
 });
 

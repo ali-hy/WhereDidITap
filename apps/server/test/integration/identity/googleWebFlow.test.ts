@@ -11,6 +11,7 @@ import {
   googleIdentityFactory,
   invitationFactory,
   passwordFactory,
+  sessionFactory,
   userFactory,
 } from "../../factories/identity.js";
 import { cookieJar, setCookies, T0 } from "../../support/identity.js";
@@ -37,7 +38,7 @@ import {
   webSession,
   type GoogleApi,
 } from "../../support/identityGoogle.js";
-import { errorOf, nextIp } from "../../support/identityHttp.js";
+import { call, errorOf, nextIp } from "../../support/identityHttp.js";
 import { resetBetweenTests } from "../../support/testDatabase.js";
 
 let g: GoogleApi;
@@ -592,6 +593,37 @@ describe("TP-6.4: auth.googleComplete (F-83)", () => {
     expect(res.statusCode).toBe(403);
     expect((JSON.parse(res.body) as { code: string }).code).toBe("FORBIDDEN");
     expect([res.headers["set-cookie"]].flat()).toContain(BINDING_CLEARED);
+  });
+
+  it("TP-6.4x: cookie delivery needs the web client: me.googleComplete with X-Budmon-Client android/1 → 403 FORBIDDEN; the binding cookie cleared; nothing linked (F-83 step 4)", async () => {
+    const user = await userFactory(h);
+    await passwordFactory(h, user.id);
+    const web = await webSession(h, user.id, { now: NOW });
+    const android = await sessionFactory(h, { userId: user.id, now: NOW });
+    const flow = flowOf(await googleStart(g, { intent: "link", returnTo: "/" }, { session: web }));
+    const code = g.fake.codeFor({ sub: "s-link", email: user.email, nonce: flow.nonce });
+    const handoff = handoffOf(await googleCallback(g, { code, state: flow.state }));
+
+    const res = await call(
+      g.app,
+      "POST",
+      "/me/google/complete",
+      { handoff, tokenDelivery: "cookie" },
+      {
+        client: "android/1",
+        headers: {
+          authorization: `Bearer ${android.accessToken}`,
+          cookie: `${BINDING_COOKIE}=${flow.binding}`,
+        },
+      },
+    );
+
+    expect(res.status).toBe(403);
+    expect(errorOf(res).code).toBe("FORBIDDEN");
+    expect(setCookies(res)).toContain(BINDING_CLEARED);
+    expect(
+      (await h.executeSql("SELECT count(*)::int AS n FROM google_identities")).rows[0]?.["n"],
+    ).toBe(0);
   });
 });
 
