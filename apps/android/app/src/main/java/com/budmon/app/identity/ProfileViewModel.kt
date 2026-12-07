@@ -212,6 +212,7 @@ constructor(
     private fun fail(error: ApiError) {
         if (error is ApiError.Defined && error.key == "VALIDATION_FAILED") {
             var mapped = false
+            var unmapped = false
             val issues = error.data?.get("issues") as? JsonArray
             for (issue in issues.orEmpty()) {
                 val fields = issue as? JsonObject
@@ -229,11 +230,14 @@ constructor(
 
                     "baseCurrency" -> currencyError = R.string.profile_currency_required
                     "timeZone" -> timeZoneError = R.string.profile_time_zone_required
-                    else -> continue
+                    else -> {
+                        unmapped = true
+                        continue
+                    }
                 }
                 mapped = true
             }
-            if (mapped) return
+            if (mapped && !unmapped) return
         }
         formError = IdentityErrorMessages.forError(error, Operation.Mutation)
     }
