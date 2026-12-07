@@ -116,7 +116,11 @@ function clearStoredToken(): void {
 const length = (s: string): number => Array.from(s).length;
 
 function problemOf(e: unknown): Problem {
-  const error = toAppError(e);
+  return problemOfError(toAppError(e));
+}
+
+/** The problem screen for an already-classified error. */
+function problemOfError(error: AppError): Problem {
   if (error.kind !== "defined") return { kind: "failed", error };
   const data = (error.data ?? {}) as {
     expiredAt?: unknown;
@@ -232,7 +236,7 @@ export function InvitePage(): JSX.Element {
       notice.error.kind === "defined" &&
       notice.error.key.startsWith("INVITATION_")
     ) {
-      showProblem(problemOf(notice.error));
+      showProblem(problemOfError(notice.error));
       return true;
     }
     if (settled === "join") showInJoin(notice);
@@ -461,7 +465,7 @@ export function InvitePage(): JSX.Element {
               returnTo="/invite"
               onError={(error) => {
                 if (error.kind === "defined" && error.key.startsWith("INVITATION_")) {
-                  showProblem(problemOf(error));
+                  showProblem(problemOfError(error));
                   return;
                 }
                 showInJoin({ kind: "error", error });

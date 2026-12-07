@@ -52,7 +52,7 @@ export function SignInPage(): JSX.Element {
   const gate = createRateLimitGate();
   const googleMethod = useGoogleMethod();
   const googleOffered = (): boolean => {
-    const g = googleMethod.data?.google;
+    const g = googleMethod();
     return g === "available" || g === "this_computer_only";
   };
 

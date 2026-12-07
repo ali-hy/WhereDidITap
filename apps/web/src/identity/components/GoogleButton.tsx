@@ -17,23 +17,27 @@ export interface GoogleButtonProps {
   onError: (e: AppError) => void;
 }
 
-/** The `auth.methods` query; its `data.google` says whether Google is offered. */
-export function useGoogleMethod() {
+export type GoogleMethod = "available" | "this_computer_only" | "unavailable";
+
+/** Mounts the `auth.methods` query; returns an accessor for `google` (undefined until answered or on failure). */
+export function useGoogleMethod(): () => GoogleMethod | undefined {
   const api = useApi();
-  return createQuery(() => ({
+  const query = createQuery(() => ({
     queryKey: ["auth", "methods"],
     queryFn: () => api.auth.methods({}),
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   }));
+  // Data is read only once it exists, so a pending query never suspends the page.
+  return () => (query.isSuccess ? query.data.google : undefined);
 }
 
 export function GoogleButton(props: GoogleButtonProps): JSX.Element {
   const { t } = useI18n();
   const api = useApi();
   const [starting, setStarting] = createSignal(false);
-  const methods = useGoogleMethod();
+  const method = useGoogleMethod();
 
   const start = async (): Promise<void> => {
     if (starting()) return;
@@ -53,7 +57,7 @@ export function GoogleButton(props: GoogleButtonProps): JSX.Element {
   };
 
   return (
-    <Show when={methods.data?.google !== undefined && methods.data.google !== "unavailable"}>
+    <Show when={method() !== undefined && method() !== "unavailable"}>
       <div class="flex flex-col gap-2">
         <Button
           variant="secondary"
@@ -64,7 +68,7 @@ export function GoogleButton(props: GoogleButtonProps): JSX.Element {
         >
           {t(m.signinGoogle)}
         </Button>
-        <Show when={methods.data?.google === "this_computer_only"}>
+        <Show when={method() === "this_computer_only"}>
           <p class="text-sm text-fg-muted">{t(m.googleThisComputerOnly)}</p>
         </Show>
         <Show when={props.withSeparator === true}>

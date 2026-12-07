@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { showToast } from "../../ui/Toaster.js";
 import { FormErrorSummary } from "../../ui/forms.js";
+import { useGoogleMethod } from "../components/GoogleButton.js";
 import { requestConfirmation, withConfirmation } from "../components/ConfirmItsYou.js";
 import { identityErrorMessage } from "../errorMessages.js";
 import { rememberGoogleReturn } from "../googleReturn.js";
@@ -38,13 +39,7 @@ export function GoogleSection(): JSX.Element {
     retry: false,
     staleTime: 0,
   }));
-  const methods = createQuery(() => ({
-    queryKey: ["auth", "methods"],
-    queryFn: () => api.auth.methods({}),
-    retry: false,
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-  }));
+  const method = useGoogleMethod();
 
   const [connecting, setConnecting] = createSignal(false);
   const [opening, setOpening] = createSignal(false);
@@ -188,9 +183,7 @@ export function GoogleSection(): JSX.Element {
                   fallback={
                     <>
                       <p class="text-fg">{t(m.googleNotConnected)}</p>
-                      <Show
-                        when={methods.data !== undefined && methods.data.google !== "unavailable"}
-                      >
+                      <Show when={method() !== undefined && method() !== "unavailable"}>
                         <div data-button-row>
                           <Button
                             variant="secondary"
@@ -201,7 +194,7 @@ export function GoogleSection(): JSX.Element {
                             {t(m.googleConnect)}
                           </Button>
                         </div>
-                        <Show when={methods.data?.google === "this_computer_only"}>
+                        <Show when={method() === "this_computer_only"}>
                           <p class="text-sm text-fg-muted">{t(m.googleThisComputerOnly)}</p>
                         </Show>
                       </Show>
