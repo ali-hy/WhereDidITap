@@ -782,3 +782,102 @@ describe("TP-0.28 (S-3, A-81, A-82): signOut() and sessionEnded() through F-150"
     expect(navigate).not.toHaveBeenCalled();
   });
 });
+
+// ---- S-6, A-131 and A-134: the resume intent and the last email (F-152) ----
+
+const RESUME_KEY = "budmon.resumeAfterConfirm";
+const LAST_EMAIL = "budmon.lastEmail";
+/** An F-177 intent as `rememberResume("add_password", ME.id)` stores it. */
+const INTENT = JSON.stringify({ action: "add_password", userId: ME.id, at: Date.now() });
+
+describe("TP-0.28x (S-6, A-131): signOut() and sessionEnded() drop the resume intent (F-152, F-177)", () => {
+  afterEach(() => {
+    sessionStorage.clear();
+  });
+
+  /** Signed in, with a previous last email and a pending intent. */
+  async function signedInWithIntent() {
+    const storage = mapStorage({ [MARKER]: "1", [LAST_EMAIL]: "prev@x.test" });
+    const made = store(storage);
+    await made.s.boot();
+    expect(made.s.status()).toBe("signed_in");
+    sessionStorage.setItem(RESUME_KEY, INTENT);
+    return { ...made, storage };
+  }
+
+  it("TP-0.28x (S-6): sessionEnded('/settings') while signed_in → the intent removed, the last email left", async () => {
+    const { s, storage } = await signedInWithIntent();
+
+    s.sessionEnded("/settings");
+
+    expect(s.status()).toBe("signed_out");
+    expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
+    expect(storage.map.get(LAST_EMAIL)).toBe("prev@x.test");
+  });
+
+  it("TP-0.28x (S-6): signOut() with auth.signOut 200 → the intent removed, the last email left", async () => {
+    const { s, storage } = await signedInWithIntent();
+    server.use(http.post("*/api/v1/auth/sign-out", () => HttpResponse.json({ ok: true })));
+
+    await s.signOut();
+
+    expect(s.status()).toBe("signed_out");
+    expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
+    expect(storage.map.get(LAST_EMAIL)).toBe("prev@x.test");
+  });
+});
+
+describe("TP-0.28x (S-6, A-134): markSignedIn() saves the last email (F-152)", () => {
+  it("TP-0.28x (S-6): markSignedIn() with me.get 200 → localStorage['budmon.lastEmail'] = me.email", async () => {
+    const storage = mapStorage({ [LAST_EMAIL]: "prev@x.test" });
+    const { s } = store(storage);
+    await s.boot();
+
+    await s.markSignedIn();
+
+    expect(s.status()).toBe("signed_in");
+    expect(storage.map.get(LAST_EMAIL)).toBe(ME.email);
+  });
+
+  it.each<[string, Answer, SessionStatus]>([
+    ["network", "network", "unavailable"],
+    ["a defined 500 INTERNAL", "internal", "unavailable"],
+    ["401 UNAUTHENTICATED", "unauthenticated", "signed_out"],
+  ])(
+    "TP-0.28x (S-6): markSignedIn() with me.get failing (%s) → the last email unchanged",
+    async (_name, answer, settled) => {
+      const storage = mapStorage({ [LAST_EMAIL]: "prev@x.test" });
+      const { s } = store(storage);
+      await s.boot();
+      script = [answer];
+
+      await s.markSignedIn();
+
+      expect(s.status()).toBe(settled);
+      expect(storage.map.get(LAST_EMAIL)).toBe("prev@x.test");
+    },
+  );
+
+  it("TP-0.28x (S-6): markSignedIn() with a storage whose methods throw, and me.get 200 → signed_in, nothing thrown", async () => {
+    const { s } = store(throwingStorage);
+    await s.boot();
+
+    await expect(s.markSignedIn()).resolves.toBeUndefined();
+
+    expect(s.status()).toBe("signed_in");
+    expect(s.me()).toMatchObject({ email: ME.email });
+  });
+
+  it("TP-0.28x (S-6): boot() and retry() ending signed_in never write the last email", async () => {
+    const storage = mapStorage({ [MARKER]: "1", [LAST_EMAIL]: "prev@x.test" });
+    const { s } = store(storage);
+    script = ["network", "ok"];
+
+    await s.boot();
+    expect(s.status()).toBe("unavailable");
+    await s.retry();
+
+    expect(s.status()).toBe("signed_in");
+    expect(storage.map.get(LAST_EMAIL)).toBe("prev@x.test");
+  });
+});

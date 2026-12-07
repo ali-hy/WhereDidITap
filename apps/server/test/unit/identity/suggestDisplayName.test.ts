@@ -104,6 +104,28 @@ describe("TP-6.50: suggestDisplayName (F-89, A-130)", () => {
     expect(suggestDisplayName("Ali\u0007")).toBe("Ali\u0007");
   });
 
+  it("TP-6.50x: 79 a's + a no-break space (U+00A0) + bbbb → 79 a's (the cut's trailing non-ASCII space trimmed)", () => {
+    const input = "a".repeat(79) + " " + "bbbb";
+
+    const result = suggestDisplayName(input);
+
+    expect(result).toBe("a".repeat(79));
+    expectShapedFrom(input, result);
+  });
+
+  it('TP-6.50x: "\\u3000\\tMona\\n" → "Mona" (an ideographic space, a tab and a newline trimmed)', () => {
+    const input = "　\tMona\n";
+
+    const result = suggestDisplayName(input);
+
+    expect(result).toBe("Mona");
+    expectShapedFrom(input, result);
+  });
+
+  it("TP-6.50x: only non-ASCII whitespace (U+00A0, U+3000, U+2028) → null", () => {
+    expect(suggestDisplayName(" 　 ")).toBeNull();
+  });
+
   it("TP-6.50 (l): 79 a's + a decomposed é (81 code points before NFC, 80 after) → 79 a's + U+00E9", () => {
     const input = "a".repeat(79) + E_DECOMPOSED;
     expect(codePoints(input)).toBe(81);
