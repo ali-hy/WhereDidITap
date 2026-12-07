@@ -245,6 +245,7 @@ describe("TP-6.6: syncQueues (F-75)", () => {
     retryBackoff: false,
     expireInSeconds: 600,
     policy: "standard",
+    batchSize: 1,
   };
   const b: JobDefinition<unknown> = { ...a, name: "sync.b", role: "capture", policy: "singleton" };
 

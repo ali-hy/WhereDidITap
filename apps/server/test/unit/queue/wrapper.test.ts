@@ -21,6 +21,7 @@ const DEF: JobDefinition<{ n: number }> = {
   retryBackoff: false,
   expireInSeconds: 900,
   policy: "standard",
+  batchSize: 1,
 };
 
 type WorkJob = Parameters<ReturnType<typeof wrapHandler>>[0][number];
@@ -170,5 +171,197 @@ describe("TP-6.21x: wrapHandler (F-76)", () => {
     const last = wrapped(() => Promise.reject(new Error("x")));
     await failureOf(last.run([fakeJob({ n: 1 }, 1)]));
     expect(await counterTotal(last.obs, "jobs_dead_lettered_total")).toBe(1);
+  });
+});
+
+// ---- TP-6.19 (A-552): settle each job as its handler returns; skip aborted jobs ----
+
+type Settle = (job: { id: string; retryCount: number }) => Promise<void>;
+
+const BATCH_IDS = [
+  "0190a0b0-1c2d-7e3f-8a4b-000000000001",
+  "0190a0b0-1c2d-7e3f-8a4b-000000000002",
+  "0190a0b0-1c2d-7e3f-8a4b-000000000003",
+];
+
+/** Three jobs n 1..3, created a second apart (so the wrapper runs them in this order). */
+function batchOf3(
+  signals: (AbortSignal | undefined)[] = [],
+  retryCounts: number[] = [],
+): WorkJob[] {
+  return BATCH_IDS.map((id, i) => ({
+    id,
+    data: { n: i + 1 },
+    retryCount: retryCounts[i] ?? 0,
+    createdOn: new Date(Date.UTC(2026, 9, 9, 12, 0, i)),
+    ...(signals[i] === undefined ? {} : { signal: signals[i] }),
+  }));
+}
+
+function wrappedWithSettle(handler: (payload: { n: number }) => Promise<unknown>, settle?: Settle) {
+  const obs = observed();
+  const run = wrapHandler(DEF, handler, {
+    logger: obs.overrides.logger,
+    metrics: obs.metrics,
+    reporter: obs.reporter,
+    clock: fixedClock("2026-10-09T12:00:05Z"),
+    ...(settle === undefined ? {} : { settle }),
+  });
+  return { run, obs };
+}
+
+async function processedTotal(obs: ReturnType<typeof observed>, state: string): Promise<number> {
+  const points = (await obs.collect()).get("jobs_processed_total")?.dataPoints ?? [];
+  return points
+    .filter((p) => (p.attributes as Record<string, unknown>)["job_state"] === state)
+    .reduce((sum, p) => sum + (typeof p.value === "number" ? p.value : 0), 0);
+}
+
+describe("TP-6.19: wrapHandler's settle and aborted jobs (F-76, A-552)", () => {
+  it("TP-6.19 (U-a): three jobs → settle(job) is called for each right after its handler and awaited before the next handler starts; three completed dispositions", async () => {
+    const events: string[] = [];
+    const settle = vi.fn<Settle>(async (job) => {
+      events.push(`settle ${job.id.slice(-1)}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      events.push(`settled ${job.id.slice(-1)}`);
+    });
+    const { run } = wrappedWithSettle(async ({ n }) => {
+      events.push(`start ${String(n)}`);
+      await Promise.resolve();
+      events.push(`end ${String(n)}`);
+    }, settle);
+
+    const results = await run(batchOf3());
+
+    expect(events).toEqual([
+      "start 1",
+      "end 1",
+      "settle 1",
+      "settled 1",
+      "start 2",
+      "end 2",
+      "settle 2",
+      "settled 2",
+      "start 3",
+      "end 3",
+      "settle 3",
+      "settled 3",
+    ]);
+    expect(settle.mock.calls.map(([job]) => ({ id: job.id, retryCount: job.retryCount }))).toEqual(
+      BATCH_IDS.map((id) => ({ id, retryCount: 0 })),
+    );
+    expect(results).toEqual(BATCH_IDS.map((id) => ({ id, status: "completed" })));
+  });
+
+  it("TP-6.19 (U-b): the second job's signal aborted before the batch → jobs 1 and 3 handled and completed; job 2 failed with JobFailure('aborted'), its handler not called, one job_skipped log; no report and no dead-letter count", async () => {
+    const aborted = new AbortController();
+    aborted.abort();
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
+    // Job 2 is on its last attempt (retryCount 1, retryLimit 1): a skip still isn't a dead-letter.
+    const { run, obs } = wrappedWithSettle(handler, () => Promise.resolve());
+
+    const results = await run(batchOf3([undefined, aborted.signal], [0, 1, 0]));
+
+    expect(handler.mock.calls.map(([p]) => p.n)).toEqual([1, 3]);
+    expect(results.map((r) => ({ id: r.id, status: r.status }))).toEqual([
+      { id: BATCH_IDS[0], status: "completed" },
+      { id: BATCH_IDS[1], status: "failed" },
+      { id: BATCH_IDS[2], status: "completed" },
+    ]);
+    const output = results[1]?.output;
+    expect(output).toBeInstanceOf(JobFailure);
+    expect(output?.message).toBe("aborted");
+    expect(output?.stack).toBe("JobFailure: aborted");
+    const skipped = obs.capture.records().filter((l) => l["event"] === "job_skipped");
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatchObject({ level: "info", jobName: DEF.name, attempt: 2 });
+    expect(obs.capture.records().filter((l) => l["event"] === "job_failed")).toHaveLength(0);
+    expect(obs.reporter.events).toHaveLength(0);
+    expect(await counterTotal(obs, "jobs_dead_lettered_total")).toBe(0);
+    expect(await processedTotal(obs, "failed")).toBe(1);
+    expect(await processedTotal(obs, "completed")).toBe(2);
+  });
+
+  it("TP-6.19 (U-c): settle throws for the first job → a job_settle_failed warning; jobs 2 and 3 still handled; all three completed", async () => {
+    const settle = vi.fn<Settle>((job) =>
+      job.id === BATCH_IDS[0] ? Promise.reject(new Error("connection reset")) : Promise.resolve(),
+    );
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
+    const { run, obs } = wrappedWithSettle(handler, settle);
+
+    const results = await run(batchOf3());
+
+    const warnings = obs.capture.records().filter((l) => l["event"] === "job_settle_failed");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      level: "warn",
+      jobName: DEF.name,
+      attempt: 1,
+      errorClass: "Error",
+    });
+    expect(handler.mock.calls.map(([p]) => p.n)).toEqual([1, 2, 3]);
+    expect(settle).toHaveBeenCalledTimes(3);
+    expect(results).toEqual(BATCH_IDS.map((id) => ({ id, status: "completed" })));
+  });
+
+  it("TP-6.19 (U-d): no settle (batch size 1) → the batch runs and completes as before, nothing settled", async () => {
+    const settle = vi.fn<Settle>(() => Promise.resolve());
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() =>
+      Promise.resolve(undefined),
+    );
+    const { run } = wrappedWithSettle(handler);
+
+    const results = await run(batchOf3());
+
+    expect(handler).toHaveBeenCalledTimes(3);
+    expect(settle).not.toHaveBeenCalled();
+    expect(results).toEqual(BATCH_IDS.map((id) => ({ id, status: "completed" })));
+  });
+
+  it("TP-6.19ax: a handler that throws isn't settled (settle completes the job); the others are", async () => {
+    const settle = vi.fn<Settle>(() => Promise.resolve());
+    const { run } = wrappedWithSettle(
+      ({ n }) => (n === 2 ? Promise.reject(new Error("x")) : Promise.resolve(undefined)),
+      settle,
+    );
+
+    const results = await run(batchOf3());
+
+    expect(settle.mock.calls.map(([job]) => job.id)).toEqual([BATCH_IDS[0], BATCH_IDS[2]]);
+    expect(results.map((r) => r.status)).toEqual(["completed", "failed", "completed"]);
+  });
+
+  it("TP-6.19bx: an aborted job isn't settled", async () => {
+    const aborted = new AbortController();
+    aborted.abort();
+    const settle = vi.fn<Settle>(() => Promise.resolve());
+    const { run } = wrappedWithSettle(() => Promise.resolve(undefined), settle);
+
+    await run(batchOf3([undefined, aborted.signal]));
+
+    expect(settle.mock.calls.map(([job]) => job.id)).toEqual([BATCH_IDS[0], BATCH_IDS[2]]);
+  });
+
+  it("TP-6.19cx: a stop that aborts the batch's shared signal during job 1 → jobs 2 and 3 skipped (each signal is checked before its handler)", async () => {
+    const stop = new AbortController();
+    const handler = vi.fn<(payload: { n: number }) => Promise<undefined>>(() => {
+      stop.abort();
+      return Promise.resolve(undefined);
+    });
+    const { run, obs } = wrappedWithSettle(handler, () => Promise.resolve());
+
+    const results = await run(batchOf3([stop.signal, stop.signal, stop.signal]));
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => [r.status, r.output?.message])).toEqual([
+      ["completed", undefined],
+      ["failed", "aborted"],
+      ["failed", "aborted"],
+    ]);
+    expect(obs.capture.records().filter((l) => l["event"] === "job_skipped")).toHaveLength(2);
   });
 });

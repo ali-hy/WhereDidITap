@@ -58,11 +58,24 @@ export interface JobDisposition {
 export function wrapHandler<P>(
   def: JobDefinition<P>,
   handler: (payload: P, ctx: JobContext) => Promise<unknown>,
-  deps: { logger: Logger; metrics: PlatformMetrics; reporter: ErrorReporter; clock: Clock },
+  deps: {
+    logger: Logger;
+    metrics: PlatformMetrics;
+    reporter: ErrorReporter;
+    clock: Clock;
+    /** Completes one job as soon as its handler returns (batched queues only). */
+    settle?: (job: { id: string; retryCount: number }) => Promise<void>;
+  },
 ): (jobs: WorkJob[]) => Promise<JobDisposition[]> {
   return async (jobs) => {
     const results: JobDisposition[] = [];
-    for (const job of jobs) {
+    // A batch runs oldest first, then by id.
+    const ordered = [...jobs].sort(
+      (x, y) =>
+        (x.createdOn?.getTime() ?? 0) - (y.createdOn?.getTime() ?? 0) ||
+        (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+    );
+    for (const job of ordered) {
       // A-207: pg-boss counts retries from 0.
       const attempt = job.retryCount + 1;
       const started = deps.clock.now().epochMilliseconds;
@@ -71,6 +84,15 @@ export function wrapHandler<P>(
         deps.metrics.jobDuration.record(seconds, { queue: def.name });
         deps.metrics.jobsProcessed.add(1, { queue: def.name, job_state: state });
       };
+      // A-552: an aborted job (stop, expiry or lost claim) isn't run.
+      if (job.signal?.aborted === true) {
+        record("failed");
+        deps.logger.info("job_skipped", { jobName: def.name, attempt });
+        const output = new JobFailure("aborted");
+        output.stack = "JobFailure: aborted";
+        results.push({ id: job.id, status: "failed", output });
+        continue;
+      }
       const parsed = def.payload.safeParse(job.data);
       if (!parsed.success) {
         // A-297: a planted row or a shape changed across a deploy; retrying can't fix either, so
@@ -103,6 +125,17 @@ export function wrapHandler<P>(
         // The return value is discarded: completed jobs store no output.
         record("completed");
         results.push({ id: job.id, status: "completed" });
+        if (deps.settle !== undefined) {
+          try {
+            await deps.settle({ id: job.id, retryCount: job.retryCount });
+          } catch (settleErr) {
+            deps.logger.warn("job_settle_failed", {
+              jobName: def.name,
+              attempt,
+              errorClass: sanitizeError(settleErr).class,
+            });
+          }
+        }
       } catch (err) {
         record("failed");
         const s = sanitizeError(err);
