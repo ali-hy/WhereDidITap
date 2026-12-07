@@ -199,6 +199,9 @@ fun SignInScreen(
         )
         AppButton(stringResource(R.string.signin_forgot), onForgot, variant = AppButtonVariant.Tertiary)
         AppButton(stringResource(R.string.signin_submit), onSubmit, Modifier.fillMaxWidth(), busy = form.busy)
+        if (showGoogle) {
+            Text(stringResource(R.string.signin_google_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(stringResource(R.string.signin_invite_only), color = MaterialTheme.colorScheme.onSurfaceVariant)
         AppButton(stringResource(R.string.signin_have_link), onHaveLink, Modifier.fillMaxWidth(), AppButtonVariant.Secondary)
         AppButton(stringResource(R.string.signin_privacy), onPrivacy, variant = AppButtonVariant.Tertiary)

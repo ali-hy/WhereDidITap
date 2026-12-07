@@ -259,6 +259,7 @@
     <string name="password_reused">Choose a password you haven\'t used here just now.</string>
     <string name="signin_google">Continue with Google</string>
     <string name="signin_or">or</string>
+    <string name="signin_google_hint">Signed up with Google? Use Continue with Google.</string>
     <string name="google_cancelled">Google sign-in was cancelled.</string>
     <string name="google_connected">Google sign-in connected.</string>
     <string name="google_auto_linked">Google sign-in is now connected to your account.</string>
