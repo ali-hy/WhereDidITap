@@ -1,4 +1,5 @@
 // F-8: the users table. Unique violations propagate as the driver error (code 23505).
+import type { ThemeSetting } from "@budmon/contract";
 import type { DbHandle } from "../platform/db/types.js";
 
 export interface UserRow {
@@ -9,6 +10,7 @@ export interface UserRow {
   locale: string;
   timeZone: string;
   baseCurrency: string;
+  theme: ThemeSetting;
   status: "active" | "pending_deletion";
   deletionRequestedAt: Date | null;
   deletionScheduledFor: Date | null;
@@ -20,7 +22,7 @@ export interface UserRow {
   createdAt: Date;
 }
 
-const COLUMNS = `id, email, email_verified_at, display_name, locale, time_zone, base_currency, status,
+const COLUMNS = `id, email, email_verified_at, display_name, locale, time_zone, base_currency, theme, status,
   deletion_requested_at, deletion_scheduled_for, deletion_requested_by, is_product_owner,
   invite_allowance, invited_by_user_id, last_active_at, created_at`;
 
@@ -33,6 +35,7 @@ export function toUserRow(r: Record<string, unknown>): UserRow {
     locale: r["locale"] as string,
     timeZone: r["time_zone"] as string,
     baseCurrency: r["base_currency"] as string,
+    theme: r["theme"] as ThemeSetting,
     status: r["status"] as UserRow["status"],
     deletionRequestedAt: r["deletion_requested_at"] as Date | null,
     deletionScheduledFor: r["deletion_scheduled_for"] as Date | null,
@@ -50,13 +53,13 @@ const lockClause = (opts?: { lock?: boolean }): string =>
 
 export async function insert(
   h: DbHandle,
-  row: Omit<UserRow, "createdAt" | "lastActiveAt">,
+  row: Omit<UserRow, "createdAt" | "lastActiveAt" | "theme"> & { theme?: ThemeSetting },
 ): Promise<void> {
   await h.executeSql(
     `INSERT INTO users (id, email, email_verified_at, display_name, locale, time_zone, base_currency,
        status, deletion_requested_at, deletion_scheduled_for, deletion_requested_by, is_product_owner,
-       invite_allowance, invited_by_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+       invite_allowance, invited_by_user_id, theme)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, 'system'))`,
     [
       row.id,
       row.email,
@@ -72,6 +75,7 @@ export async function insert(
       row.isProductOwner,
       row.inviteAllowance,
       row.invitedByUserId,
+      row.theme ?? null,
     ],
   );
 }
@@ -106,12 +110,13 @@ const PROFILE_COLUMNS = {
   locale: "locale",
   timeZone: "time_zone",
   baseCurrency: "base_currency",
+  theme: "theme",
 } as const;
 
 export async function updateProfile(
   h: DbHandle,
   id: string,
-  patch: Partial<Pick<UserRow, "displayName" | "locale" | "timeZone" | "baseCurrency">>,
+  patch: Partial<Pick<UserRow, "displayName" | "locale" | "timeZone" | "baseCurrency" | "theme">>,
 ): Promise<void> {
   const sets: string[] = [];
   const values: unknown[] = [id];

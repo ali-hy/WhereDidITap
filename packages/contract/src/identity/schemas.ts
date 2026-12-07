@@ -63,12 +63,17 @@ export const GoogleResult = z.discriminatedUnion("status", [
   }),
 ]);
 
+/** The appearance setting (A-24). */
+export const THEME_SETTINGS = ["system", "light", "dark"] as const;
+export type ThemeSetting = (typeof THEME_SETTINGS)[number];
+
 export const MeSchema = z.object({
   id: UuidSchema,
   email: z.string(),
   displayName: z.string(),
   locale: z.string(),
   timeZone: z.string(),
+  theme: z.enum(THEME_SETTINGS),
   baseCurrency: z.string().length(3),
   status: z.enum(["active", "pending_deletion"]),
   deletionScheduledFor: InstantWire.nullable(),
@@ -90,4 +95,5 @@ export const ProfilePatch = z.object({
   locale: z.string().max(35).optional(),
   timeZone: z.string().max(64).optional(),
   baseCurrency: z.string().length(3).optional(),
+  theme: z.enum(THEME_SETTINGS).optional(),
 });

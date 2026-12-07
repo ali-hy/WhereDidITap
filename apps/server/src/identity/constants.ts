@@ -1,5 +1,8 @@
 // F-1: identity's constants. Durations are Temporal.Duration values.
+import { THEME_SETTINGS } from "@budmon/contract";
 import { Temporal } from "@budmon/shared";
+
+export { THEME_SETTINGS };
 
 const { Duration } = Temporal;
 

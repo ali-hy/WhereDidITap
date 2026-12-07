@@ -12,7 +12,7 @@ import {
   startGoogleWebFlow,
 } from "./googleService.js";
 import { addPassword, changePassword } from "./passwordService.js";
-import { getMe } from "./profileService.js";
+import { getMe, updateProfile } from "./profileService.js";
 import { reqInfoFrom } from "./requestInfo.js";
 import { listSessions, revokeOtherSessions, revokeOwnSession } from "./sessionService.js";
 import { confirmIdentity } from "./stepUpService.js";
@@ -29,6 +29,16 @@ import {
 export const meRouter = {
   get: authedProcedure.me.get.handler(async ({ context }) => {
     const me = await getMe(context.container.identity.deps, context.principal);
+    return {
+      ...me,
+      deletionScheduledFor:
+        me.deletionScheduledFor === null ? null : toInstantWire(me.deletionScheduledFor),
+      passwordUpdatedAt: me.passwordUpdatedAt === null ? null : toInstantWire(me.passwordUpdatedAt),
+      confirmedUntil: me.confirmedUntil === null ? null : toInstantWire(me.confirmedUntil),
+    };
+  }),
+  updateProfile: authedProcedure.me.updateProfile.handler(async ({ input, context }) => {
+    const me = await updateProfile(context.container.identity.deps, context.principal, input);
     return {
       ...me,
       deletionScheduledFor:

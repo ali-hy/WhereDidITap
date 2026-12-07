@@ -12,6 +12,7 @@ import {
   GoogleResult,
   MeSchema,
   PasswordInput,
+  ProfilePatch,
   RecoveryCodeInput,
   ReturnTo,
   SessionTokens,
@@ -197,6 +198,10 @@ export const identityContract = {
   },
   me: {
     get: base.route({ method: "GET", path: "/me" }).output(MeSchema),
+    updateProfile: base
+      .route({ method: "POST", path: "/me/profile" })
+      .input(ProfilePatch)
+      .output(MeSchema),
     confirm: base
       .route({ method: "POST", path: "/me/confirm" })
       .errors(pick("INVALID_CREDENTIALS", "TWO_STEP_CODE_INVALID"))

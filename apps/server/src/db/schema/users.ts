@@ -26,6 +26,7 @@ export const usersTable = pgTable(
     baseCurrency: char({ length: 3 })
       .notNull()
       .references(() => currenciesTable.code, { onDelete: "restrict", onUpdate: "restrict" }),
+    theme: text().notNull().default("system"),
     status: text().notNull().default("active"),
     deletionRequestedAt: tstz(),
     deletionScheduledFor: tstz(),
@@ -53,6 +54,7 @@ export const usersTable = pgTable(
     ),
     check("users_display_name_len", sql`char_length(${t.displayName}) BETWEEN 1 AND 80`),
     check("users_locale_format", sql`${t.locale} ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$'`),
+    check("users_theme", sql`${t.theme} IN ('system', 'light', 'dark')`),
     check("users_status", sql`${t.status} IN ('active', 'pending_deletion')`),
     check(
       "users_deletion_by",

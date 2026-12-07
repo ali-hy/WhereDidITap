@@ -1,7 +1,13 @@
-// F-56 getMe and F-90 validateProfile (updateProfile arrives with S-7).
+// F-56 getMe and F-90 validateProfile and updateProfile.
+import type { ThemeSetting } from "@budmon/contract";
 import { isValidTimeZone, Temporal } from "@budmon/shared";
+import { withTransaction } from "../platform/db/transaction.js";
 import type { DbHandle } from "../platform/db/types.js";
-import { NotFoundError, type Issue } from "../platform/errors/platformErrors.js";
+import {
+  NotFoundError,
+  ValidationFailedError,
+  type Issue,
+} from "../platform/errors/platformErrors.js";
 
 import type { Principal } from "../platform/http/context.js";
 import { CONFIRM_VALIDITY, PSEUDO_LOCALES, SUPPORTED_LOCALES } from "./constants.js";
@@ -17,6 +23,7 @@ export interface Me {
   displayName: string;
   locale: string;
   timeZone: string;
+  theme: ThemeSetting;
   baseCurrency: string;
   status: "active" | "pending_deletion";
   deletionScheduledFor: Temporal.Instant | null;
@@ -49,6 +56,7 @@ export async function getMe(deps: IdentityDeps, principal: Principal): Promise<M
     displayName: user.displayName,
     locale: user.locale,
     timeZone: user.timeZone,
+    theme: user.theme,
     baseCurrency: user.baseCurrency,
     status: user.status,
     deletionScheduledFor:
@@ -71,10 +79,10 @@ export async function getMe(deps: IdentityDeps, principal: Principal): Promise<M
 }
 
 export interface ProfileFields {
-  displayName?: string;
-  locale?: string;
-  timeZone?: string;
-  baseCurrency?: string;
+  displayName?: string | undefined;
+  locale?: string | undefined;
+  timeZone?: string | undefined;
+  baseCurrency?: string | undefined;
 }
 
 const issue = (field: string, code: string, message: string): Issue => ({
@@ -132,4 +140,53 @@ export async function validateProfile(
   }
 
   return { value, issues };
+}
+
+export interface ProfilePatchFields extends ProfileFields {
+  theme?: ThemeSetting | undefined;
+}
+
+/** The preference fields whose change is published, in event order. */
+const PREFERENCE_FIELDS = ["locale", "timeZone", "baseCurrency"] as const;
+
+/**
+ * Updates the caller's profile.
+ * - An empty patch or any invalid field fails with `VALIDATION_FAILED`.
+ * - Writes only the fields that changed, in one transaction.
+ * - Publishes `identity.preferences-changed` when a preference changed (never for `theme`).
+ */
+export async function updateProfile(
+  deps: IdentityDeps,
+  principal: Principal,
+  patch: ProfilePatchFields,
+): Promise<Me> {
+  if (Object.values(patch).every((v) => v === undefined)) {
+    throw new ValidationFailedError([
+      { path: [], code: "empty_patch", message: "Nothing to change" },
+    ]);
+  }
+  const { theme, ...profile } = patch;
+  const { value, issues } = await validateProfile(deps, deps.database.handle, profile);
+  if (issues.length > 0) throw new ValidationFailedError(issues);
+
+  await withTransaction(deps.database, async (tx) => {
+    const user = await usersRepo.findById(tx, principal.userId, { lock: true });
+    if (user === null) throw new NotFoundError();
+    const next: Partial<ProfilePatchFields> = {
+      ...value,
+      ...(theme === undefined ? {} : { theme }),
+    };
+    const changes: Parameters<typeof usersRepo.updateProfile>[2] = {};
+    for (const key of Object.keys(next) as (keyof ProfilePatchFields)[]) {
+      if (next[key] !== undefined && next[key] !== user[key]) {
+        Object.assign(changes, { [key]: next[key] });
+      }
+    }
+    await usersRepo.updateProfile(tx, user.id, changes);
+    const fields = PREFERENCE_FIELDS.filter((f) => changes[f] !== undefined);
+    if (fields.length > 0) {
+      await deps.events.publish(tx, "identity.preferences-changed", { userId: user.id, fields });
+    }
+  });
+  return getMe(deps, principal);
 }
