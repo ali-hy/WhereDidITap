@@ -1199,6 +1199,150 @@ test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-1
   });
 });
 
+test.describe("TP-6.38x: an invitation that becomes unusable during the Google flow shows its own problem (F-159, F-161, F-176; HLD J-2; QA Q-1)", () => {
+  const PREVIEW = "/api/v1/invitations/preview";
+  const CANT_BE_USED = "This invitation can't be used";
+  const ASK_ANYONE = "Ask someone who already has an account to invite you again.";
+  const GENERIC = "Something went wrong on our side. Try again in a moment.";
+  /** Short enough to outlast within a test, long enough to open join and press the button first. */
+  const EXPIRES_IN_SECONDS = 6;
+
+  /** Waits until the server reports the invitation expired (its preview answers 410). */
+  async function waitUntilExpired(request: APIRequestContext, token: string): Promise<void> {
+    await expect
+      .poll(
+        async () =>
+          (await request.post(PREVIEW, { headers: WEB_CLIENT, data: { token } })).status(),
+        { intervals: [1000], timeout: 30_000 },
+      )
+      .toBe(410);
+  }
+
+  /**
+   * The problem state for the invitation's own reason (`reason`): the h1, no failed-load text and
+   * no Try again, the reason, the ask line for an invitation without an inviter, Sign in, and the
+   * stored token removed (A-56).
+   */
+  async function expectInvitationProblem(page: Page, reason: Locator): Promise<void> {
+    const main = page.locator("main");
+    await expect(page).toHaveURL((u) => u.pathname === "/invite");
+    await expect(main.locator("h1")).toHaveText(catalogText(CANT_BE_USED));
+    await expect(main.getByText(catalogText(GENERIC))).toHaveCount(0);
+    await expect(main.getByRole("button", { name: catalogText("Try again") })).toHaveCount(0);
+    await expect(reason).toBeVisible();
+    await expect(main.getByText(catalogText(ASK_ANYONE))).toBeVisible();
+    await expect(main.getByRole("link", { name: catalogText("Sign in") })).toHaveAttribute(
+      "href",
+      "/sign-in",
+    );
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("budmon.invite")))
+      .toBeNull();
+  }
+
+  /** "It expired on {date}." with `expiredAt`'s long date (exact in chromium: en-US, UTC). */
+  async function expectExpiredOn(
+    page: Page,
+    expiredAt: string,
+    projectName: string,
+  ): Promise<void> {
+    const expired = page.locator("main").getByText(/It expired on .+\.‏?$/);
+    await expectInvitationProblem(page, expired);
+    const text = (await expired.textContent())?.replace(/[⁦-⁩]/g, "");
+    if (projectName === "chromium") {
+      const long = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(
+        new Date(expiredAt),
+      );
+      expect(text).toBe(`It expired on ${long}.`);
+    } else {
+      expect(text).toMatch(/\d/);
+    }
+  }
+
+  test("TP-6.38x: the invitation expires after join loaded; Continue with Google → auth/google/start answers 410 INVITATION_EXPIRED → the problem 'It expired on {date}.' with the ask line and Sign in; no 'Something went wrong' and no Try again", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const { token } = await createInvitation(request, {
+      email: uniqueEmail(),
+      expiresInSeconds: EXPIRES_IN_SECONDS,
+    });
+    await useGoogleAccount(page, googleAccount());
+    await openInvitation(page, token);
+    await waitUntilExpired(request, token);
+    const started = page.waitForResponse(isPost("/api/v1/auth/google/start"));
+
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+
+    const answer = await started;
+    expect(answer.status(), await answer.text()).toBe(410);
+    const body = (await answer.json()) as { code: string; data: { expiredAt: string } };
+    expect(body.code).toBe("INVITATION_EXPIRED");
+    await expectExpiredOn(page, body.data.expiredAt, testInfo.project.name);
+  });
+
+  test("TP-6.38x: auth/google/start answering 410 INVITATION_REVOKED after join loaded → the problem 'It was cancelled.' with the ask line and Sign in; no 'Something went wrong' and no Try again", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    await openInvitation(page, token);
+    // Revoked meanwhile: the start is answered here, as the server answers a revoked invitation.
+    await page.route("**/api/v1/auth/google/start", (route) =>
+      route.fulfill({
+        status: 410,
+        json: {
+          defined: true,
+          code: "INVITATION_REVOKED",
+          status: 410,
+          message: "Invitation revoked",
+          data: { inviterName: null, origin: "direct" },
+        },
+      }),
+    );
+
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+
+    await expectInvitationProblem(
+      page,
+      page.locator("main").getByText(catalogText("It was cancelled.")),
+    );
+  });
+
+  test("TP-6.38x: the invitation expires while Google's answer is held (start accepted, the callback after the expiry) → /auth/google's auth/google/complete answers 410 INVITATION_EXPIRED → /invite's problem 'It expired on {date}.' with the ask line and Sign in; no 'Something went wrong' and no Try again", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const { token } = await createInvitation(request, {
+      email: uniqueEmail(),
+      expiresInSeconds: EXPIRES_IN_SECONDS,
+    });
+    await useGoogleAccount(page, googleAccount());
+    await openInvitation(page, token);
+    // "Google" (the fake authorize, which redirects to the callback and on to /auth/google#h=…)
+    // is held until the invitation has expired.
+    const held: Route[] = [];
+    await page.route("**/api/v1/__test/google/authorize**", (route) => {
+      held.push(route);
+    });
+    const started = page.waitForResponse(isPost("/api/v1/auth/google/start"));
+
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+
+    // Only the status: the page is already leaving for "Google", so the body may never be readable.
+    expect((await started).status()).toBe(200);
+    await expect.poll(() => held.length).toBe(1);
+    await waitUntilExpired(request, token);
+    const completed = page.waitForResponse(isPost("/api/v1/auth/google/complete"));
+    await held[0]?.continue();
+    const answer = await completed;
+    expect(answer.status(), await answer.text()).toBe(410);
+    const body = (await answer.json()) as { code: string; data: { expiredAt: string } };
+    expect(body.code).toBe("INVITATION_EXPIRED");
+    await expectExpiredOn(page, body.data.expiredAt, testInfo.project.name);
+  });
+});
+
 test.describe("TP-6.39: Add a password (F-164, HLD J-18; A-123)", () => {
   const addButton = (page: Page) =>
     passwordSection(page).getByRole("button", { name: catalogText("Add a password") });
