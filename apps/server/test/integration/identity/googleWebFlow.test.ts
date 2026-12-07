@@ -1,11 +1,12 @@
 // The web Google flow's three steps through the real HTTP layer (identity LLD §4.7 F-81 to F-83,
 // F-88; §5.2, §5.3), against §10.1's in-process fake Google: auth.googleStart, the callback route
-// and auth.googleComplete. TP-6.2 (Google configured), TP-6.3, TP-6.4, plus extra cases ending in
-// "x". TP-6.2's and TP-6.3's "Google not configured" cases are in googleUnconfigured.test.ts.
+// and auth.googleComplete. TP-6.2 (Google configured), TP-6.3, TP-6.4, TP-6.48, plus extra cases
+// ending in "x". TP-6.2's and TP-6.3's "Google not configured" cases are in
+// googleUnconfigured.test.ts.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { Temporal } from "@budmon/shared";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { DbHandle } from "../../../src/platform/db/types.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Database, DbHandle } from "../../../src/platform/db/types.js";
 import {
   googleIdentityFactory,
   invitationFactory,
@@ -249,6 +250,22 @@ describe("TP-6.2: auth.googleStart (F-81) with Google configured", () => {
 });
 
 describe("TP-6.3: the callback route (F-82, F-88)", () => {
+  // A-127: every outcome here is handled, so none reports to Sentry or logs request_failed.
+  let reportsBefore = 0;
+  let linesBefore = 0;
+  beforeEach(() => {
+    reportsBefore = g.obs.reporter.events.length;
+    linesBefore = g.obs.capture.records().length;
+  });
+  afterEach(() => {
+    expect(g.obs.reporter.events.slice(reportsBefore)).toEqual([]);
+    const failed = g.obs.capture
+      .records()
+      .slice(linesBefore)
+      .filter((r) => r["event"] === "request_failed");
+    expect(failed).toEqual([]);
+  });
+
   it("TP-6.3: an unknown state → 303 to /sign-in?error=google_failed (relative)", async () => {
     const res = await googleCallback(g, { code: "c", state: `bmg_${"A".repeat(43)}` });
 
@@ -555,7 +572,7 @@ describe("TP-6.4: auth.googleComplete (F-83)", () => {
     expect(complete.json()).toMatchObject({ status: "signed_in", returnTo: "/settings/security" });
   });
 
-  it("TP-6.4x: cookie delivery needs the web client: auth.googleComplete with X-Budmon-Client android/1 → 403 FORBIDDEN", async () => {
+  it("TP-6.4x: cookie delivery needs the web client: auth.googleComplete with X-Budmon-Client android/1 → 403 FORBIDDEN; the binding cookie cleared (F-83 step 4)", async () => {
     const { user, sub } = await linkedUser();
     const { flow, handoff } = await calledBack(sub, user.email);
 
@@ -574,5 +591,114 @@ describe("TP-6.4: auth.googleComplete (F-83)", () => {
 
     expect(res.statusCode).toBe(403);
     expect((JSON.parse(res.body) as { code: string }).code).toBe("FORBIDDEN");
+    expect([res.headers["set-cookie"]].flat()).toContain(BINDING_CLEARED);
+  });
+});
+
+describe("TP-6.48: an unexpected failure inside the callback (F-82 throwing, F-88; A-127)", () => {
+  const CALLBACK = "/api/v1/auth/google/callback";
+  let migrator: Database;
+
+  beforeAll(() => {
+    migrator = g.testDb.connectAs("budmon_migrator");
+  });
+
+  afterAll(async () => {
+    await migrator.close();
+  });
+
+  /** A BEFORE UPDATE trigger on auth_challenges raising 'tp_6_48' when `condition` holds. */
+  async function failUpdatesWhen(condition: string): Promise<void> {
+    await migrator.handle.executeSql(
+      `CREATE FUNCTION tp_6_48_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF ${condition} THEN RAISE EXCEPTION 'tp_6_48'; END IF;
+         RETURN NEW;
+       END $$`,
+    );
+    await migrator.handle.executeSql(
+      "CREATE TRIGGER tp_6_48 BEFORE UPDATE ON auth_challenges FOR EACH ROW EXECUTE FUNCTION tp_6_48_fail()",
+    );
+  }
+
+  async function dropTrigger(): Promise<void> {
+    await migrator.handle.executeSql("DROP TRIGGER IF EXISTS tp_6_48 ON auth_challenges");
+    await migrator.handle.executeSql("DROP FUNCTION IF EXISTS tp_6_48_fail()");
+  }
+
+  /** A started sign_in flow's callback with a fake Google code; the response, the new events and lines. */
+  async function failingCallback() {
+    const flow = await started();
+    const code = g.fake.codeFor({ sub: "s-48", email: "tp648@example.com", nonce: flow.nonce });
+    const reportsBefore = g.obs.reporter.events.length;
+    const linesBefore = g.obs.capture.records().length;
+
+    const res = await googleCallback(g, { code, state: flow.state });
+
+    return {
+      flow,
+      code,
+      res,
+      events: g.obs.reporter.events.slice(reportsBefore),
+      lines: g.obs.capture.records().slice(linesBefore),
+    };
+  }
+
+  /** TP-6.48's common expectations: the redirect, one report, one request_failed line, no secrets. */
+  function expectReportedRedirect(out: Awaited<ReturnType<typeof failingCallback>>): void {
+    const { res, events, lines, code, flow } = out;
+    expect(res.status).toBe(303);
+    expect(res.headers["location"]).toBe("/sign-in?error=google_failed");
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["referrer-policy"]).toBe("no-referrer");
+    expect(res.headers["set-cookie"]).toBeUndefined();
+    expect(res.body).toBe("");
+
+    expect(events).toHaveLength(1);
+    const event = events[0] ?? {};
+    const tags = (event["tags"] ?? {}) as Record<string, unknown>;
+    expect(tags["route"]).toBe(CALLBACK);
+    expect(tags["error_key"]).toBe("INTERNAL");
+    expect(tags["request_id"]).toMatch(/^[0-9a-f]{32}$/);
+    expect(event["user"]).toBeUndefined();
+
+    const failed = lines.filter((l) => l["event"] === "request_failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      level: "error",
+      errorKey: "INTERNAL",
+      requestId: tags["request_id"],
+      route: CALLBACK,
+    });
+    expect(lines.filter((l) => l["event"] === "google_callback")).toEqual([]);
+
+    const text = JSON.stringify(events) + JSON.stringify(lines);
+    for (const secret of [code, flow.state]) expect(text).not.toContain(secret);
+  }
+
+  it("TP-6.48 (a): transaction 1 (the claim) fails → 303 /sign-in?error=google_failed, one INTERNAL report, one request_failed line, no google_callback line, no code or state; Google's token endpoint not called", async () => {
+    await failUpdatesWhen("NEW.secondary_hash IS DISTINCT FROM OLD.secondary_hash");
+    try {
+      const out = await failingCallback();
+
+      expectReportedRedirect(out);
+      expect(g.fake.tokenRequests).toHaveLength(0);
+    } finally {
+      await dropTrigger();
+    }
+  });
+
+  it("TP-6.48 (b): transaction 2 (setCallbackResult) fails → the same redirect, report and line; the token endpoint called once; the row's claims still null", async () => {
+    await failUpdatesWhen("OLD.secondary_hash IS NOT NULL AND NEW.data IS DISTINCT FROM OLD.data");
+    try {
+      const out = await failingCallback();
+
+      expectReportedRedirect(out);
+      expect(g.fake.tokenRequests).toHaveLength(1);
+      const row = (await challengeRows(h, "google_web"))[0] ?? {};
+      expect((row["data"] as Record<string, unknown>)["claims"]).toBeNull();
+    } finally {
+      await dropTrigger();
+    }
   });
 });

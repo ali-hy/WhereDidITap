@@ -1,6 +1,7 @@
 // S-6 Google sign-in in the browser (identity LLD §8.1, F-155 to F-161, F-164's Google and password
 // sections, F-166's google factor, F-176; HLD J-18 to J-20; §10.1's e2e fake Google): TP-6.30 to
-// TP-6.32, TP-6.34, TP-6.38, TP-6.39, plus extra cases ending in "x".
+// TP-6.32, TP-6.34, TP-6.38, TP-6.39, TP-6.44 (A-126), TP-6.46 (A-127), plus extra cases ending in
+// "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 //
 // - Pages that use Google open http://localhost:<E2E_WEB_PORT> (§10.1 "Origins"); 127.0.0.1 isn't
@@ -16,6 +17,7 @@ import {
   E2E_PASSWORD,
   enableTwoStep,
   expect,
+  expectEmailInBdi,
   isPost,
   looseText,
   openInvitation,
@@ -28,6 +30,7 @@ import {
   twoStepSection,
   unconfirmSessions,
   uniqueEmail,
+  WEB_CLIENT,
   type Page,
 } from "../identity.js";
 
@@ -96,6 +99,27 @@ const googleSection = (page: Page): Locator =>
 /** F-164's password section, named by its h2 "Password" (A-113). */
 const passwordSection = (page: Page): Locator =>
   page.locator("main").getByRole("region", { name: catalogText("Password") });
+
+/** `text` anywhere in a string, tolerating ar-XB's marks (looseText without its anchors). */
+const containingText = (text: string): RegExp => new RegExp(looseText(text).source.slice(1, -1));
+
+/** `a` comes before `b` in document order (each locator one element). */
+async function expectBefore(a: Locator, b: Locator): Promise<void> {
+  await expect(a).toHaveCount(1);
+  await expect(b).toHaveCount(1);
+  const other = await b.elementHandle();
+  expect(
+    await a.evaluate((el, o) => (el.compareDocumentPosition(o as Node) & 4) !== 0, other),
+  ).toBe(true);
+}
+
+/** Each locator comes before the next in document order. */
+async function expectInOrder(...items: Locator[]): Promise<void> {
+  for (let i = 1; i < items.length; i += 1) {
+    const [a, b] = [items[i - 1], items[i]];
+    if (a !== undefined && b !== undefined) await expectBefore(a, b);
+  }
+}
 
 async function openSecurity(page: Page): Promise<void> {
   await page.goto("/settings/security");
@@ -202,6 +226,137 @@ test.describe("TP-6.30: the Google button follows auth.methods", () => {
       page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }),
     ).toBeVisible();
     await expect(page.getByText(catalogText(THIS_COMPUTER_ONLY))).toBeVisible();
+  });
+});
+
+test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155, F-159, F-160; A-127)", () => {
+  const GOOGLE_HINT = "Signed up with Google? Use Continue with Google.";
+  const INVITE_ONLY = "You need an invitation to join. Got one? Open the link in the email.";
+  const INVALID_CREDENTIALS = "Email or password is incorrect.";
+
+  const main = (page: Page): Locator => page.locator("main");
+  const googleButton = (page: Page): Locator =>
+    main(page).getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) });
+  const orText = (page: Page): Locator => main(page).getByText(catalogText("or"));
+  const hint = (page: Page): Locator => main(page).getByText(catalogText(GOOGLE_HINT));
+  const emailField = (page: Page): Locator => main(page).getByLabel(catalogText("Email"));
+  const passwordInput = (page: Page): Locator => main(page).getByLabel(catalogText("Password"));
+  const forgot = (page: Page): Locator =>
+    main(page).getByRole("link", { name: catalogText("Forgot password?") });
+  const signInButton = (page: Page): Locator =>
+    main(page).getByRole("button", { name: catalogText("Sign in") });
+  const inviteOnly = (page: Page): Locator => main(page).getByText(catalogText(INVITE_ONLY));
+  const privacy = (page: Page): Locator =>
+    page.getByRole("link", { name: catalogText("Privacy notice") });
+
+  /** Every POST the page sends to `path` from now on. */
+  function recordPosts(page: Page, path: string): string[] {
+    const sent: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === path && r.method() === "POST") sent.push(r.url());
+    });
+    return sent;
+  }
+
+  test("TP-6.46 (a): Google available → h1, Continue with Google, 'or' (below the button), Email, Password, Forgot password?, Sign in, the Google hint, the invite-only note, Privacy notice, in document order; one auth/methods request", async ({
+    page,
+  }) => {
+    const methods = recordPosts(page, "/api/v1/auth/methods");
+
+    await page.goto("/sign-in");
+
+    await expect(googleButton(page)).toBeVisible();
+    await expect(hint(page)).toBeVisible();
+    await expectInOrder(
+      main(page).locator("h1"),
+      googleButton(page),
+      orText(page),
+      emailField(page),
+      passwordInput(page),
+      forgot(page),
+      signInButton(page),
+      hint(page),
+      inviteOnly(page),
+      privacy(page),
+    );
+    const button = await googleButton(page).boundingBox();
+    const or = await orText(page).boundingBox();
+    expect(button).not.toBeNull();
+    expect(or).not.toBeNull();
+    if (button !== null && or !== null)
+      expect(or.y).toBeGreaterThanOrEqual(button.y + button.height);
+    expect(methods).toHaveLength(1);
+  });
+
+  test("TP-6.46 (b): this_computer_only → the button, google.thisComputerOnly, 'or', then Email; the hint shown", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/auth/methods", (route) =>
+      route.fulfill({ status: 200, json: { password: true, google: "this_computer_only" } }),
+    );
+
+    await page.goto("/sign-in");
+
+    await expect(googleButton(page)).toBeVisible();
+    await expectInOrder(
+      googleButton(page),
+      main(page).getByText(catalogText(THIS_COMPUTER_ONLY)),
+      orText(page),
+      emailField(page),
+    );
+    await expect(hint(page)).toBeVisible();
+  });
+
+  test("TP-6.46 (c): Google unavailable (http://127.0.0.1) → no Continue with Google, no 'or', no hint; Email, Forgot password?, Sign in, the invite-only note in order", async ({
+    page,
+  }) => {
+    const methods = page.waitForResponse(isPost("/api/v1/auth/methods"));
+
+    await page.goto(`${LOOPBACK_ORIGIN}/sign-in`);
+
+    expect(await (await methods).json()).toMatchObject({ google: "unavailable" });
+    await expect(emailField(page)).toBeVisible();
+    await expect(googleButton(page)).toHaveCount(0);
+    await expect(orText(page)).toHaveCount(0);
+    await expect(hint(page)).toHaveCount(0);
+    await expectInOrder(emailField(page), forgot(page), signInButton(page), inviteOnly(page));
+  });
+
+  test("TP-6.46 (d): Enter in the password field submits the password sign-in, not Google: one auth/sign-in, no auth/google/start, error.invalidCredentials in the summary, the hint still shown", async ({
+    page,
+  }) => {
+    const signIns = recordPosts(page, "/api/v1/auth/sign-in");
+    const starts = recordPosts(page, "/api/v1/auth/google/start");
+    await page.goto("/sign-in");
+    await expect(googleButton(page)).toBeVisible();
+    await emailField(page).fill(uniqueEmail());
+    await passwordInput(page).fill("not the right password");
+    const answered = page.waitForResponse(isPost("/api/v1/auth/sign-in"));
+
+    await passwordInput(page).press("Enter");
+
+    await answered;
+    await expect(main(page).getByRole("alert")).toContainText(containingText(INVALID_CREDENTIALS));
+    expect(signIns).toHaveLength(1);
+    expect(starts).toEqual([]);
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expect(hint(page)).toBeVisible();
+  });
+
+  test("TP-6.46 (e): join on http://localhost → Continue with Google before Use a password, no 'or'", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+
+    await openInvitation(page, token);
+
+    await expect(googleButton(page)).toBeVisible();
+    await expectBefore(
+      googleButton(page),
+      main(page).getByRole("button", { name: catalogText("Use a password") }),
+    );
+    await expect(orText(page)).toHaveCount(0);
   });
 });
 
@@ -348,6 +503,235 @@ test.describe("TP-6.32: Google flows through the e2e fake Google", () => {
   });
 });
 
+test.describe("TP-6.44: set-up's email lines and Choose another way (F-159, A-126; HLD J-2, S-6)", () => {
+  /** setup.back (A-126, confirmed by the owner). */
+  const SETUP_BACK = "Choose another way";
+  const GOOGLE_AS = "You'll sign in with Google as";
+  const exactly = (text: string): RegExp =>
+    new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+
+  const setupBack = (page: Page): Locator =>
+    page.locator("main").getByRole("button", { name: catalogText(SETUP_BACK) });
+  const nameField = (page: Page): Locator => page.getByLabel(catalogText("Your name"));
+  const passwordField = (page: Page): Locator =>
+    page.locator("main").getByLabel(catalogText("Password"));
+  const currencyField = (page: Page): Locator =>
+    page.getByRole("combobox", { name: catalogText("Base currency") });
+  /** A `<p>` in <main> holding a `<bdi dir="ltr">` whose whole text is `email`. */
+  const emailParagraph = (page: Page, email: string): Locator =>
+    page
+      .locator("main p")
+      .filter({ has: page.locator('bdi[dir="ltr"]', { hasText: exactly(email) }) });
+
+  /** The setup.back button: a type="button" outside every [data-button-row], labelled as the catalog. */
+  async function expectSetupBack(page: Page): Promise<void> {
+    const back = setupBack(page);
+    await expect(back).toHaveCount(1);
+    await expect(back).toHaveAttribute("type", "button");
+    expect(await back.evaluate((el) => el.closest("[data-button-row]") === null)).toBe(true);
+  }
+
+  async function expectSetup(page: Page): Promise<void> {
+    await expect(page.locator("main h1")).toHaveText(catalogText("Set up your account"));
+  }
+
+  async function expectJoin(page: Page): Promise<void> {
+    await expect(page.locator("main h1")).toHaveText(catalogText("You've been invited"));
+  }
+
+  /** Every request to /api/ the page sends from now on. */
+  function recordApi(page: Page): string[] {
+    const sent: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname.startsWith("/api/")) sent.push(r.url());
+    });
+    return sent;
+  }
+
+  /** A fresh invitation for a unique address, opened, then Continue with Google as `googleEmail` → set-up. */
+  async function googleSetUp(
+    page: Page,
+    request: APIRequestContext,
+    googleEmail: (invited: string) => string,
+  ): Promise<{ invited: string; google: GoogleAccount; token: string }> {
+    const invited = uniqueEmail();
+    const { token } = await createInvitation(request, { email: invited });
+    const google = googleAccount({ email: googleEmail(invited), name: "Mona G" });
+    await useGoogleAccount(page, google);
+    await openInvitation(page, token);
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+    await expectSetup(page);
+    return { invited, google, token };
+  }
+
+  /** Picks `code` in the Base currency combobox. */
+  async function pickCurrency(page: Page, code: string): Promise<void> {
+    const field = currencyField(page);
+    await field.click();
+    await field.press("ControlOrMeta+a");
+    await page.keyboard.type(code);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveValue(new RegExp(`^${code}\\b`));
+  }
+
+  test("TP-6.44 (a): a Google email equal to the invited one ignoring case → set-up shows the invited email in <bdi dir=ltr>, no 'You'll sign in with Google as', no password field, name 'Mona G'", async ({
+    page,
+    request,
+  }) => {
+    const { invited } = await googleSetUp(page, request, (e) => e.toUpperCase());
+
+    await expectEmailInBdi(emailParagraph(page, invited), invited);
+    await expect(page.locator("main")).not.toContainText(containingText(GOOGLE_AS));
+    await expect(passwordField(page)).toHaveCount(0);
+    await expect(nameField(page)).toHaveValue("Mona G");
+    await expectSetupBack(page);
+  });
+
+  test("TP-6.44 (b): another Google email → the invited email's paragraph, then 'You'll sign in with Google as {google}.' with the Google email in <bdi dir=ltr>, both before the name field", async ({
+    page,
+    request,
+  }) => {
+    const other = uniqueEmail();
+    const { invited } = await googleSetUp(page, request, () => other);
+
+    const invitedLine = emailParagraph(page, invited);
+    await expectEmailInBdi(invitedLine, invited);
+    await expect(invitedLine).not.toContainText(containingText(GOOGLE_AS));
+    const googleLine = emailParagraph(page, other);
+    await expect(googleLine).toHaveText(looseText(`${GOOGLE_AS} ${other}.`));
+    await expectEmailInBdi(googleLine, other);
+    await expectBefore(invitedLine, googleLine);
+    await expectBefore(googleLine, nameField(page));
+    await expect(passwordField(page)).toHaveCount(0);
+    await expectSetupBack(page);
+  });
+
+  test("TP-6.44 (c): from (b)'s set-up, Choose another way → join (h1 focused, no alert, no google.cancelled), no request; Use a password → the password field, name 'Mona G' kept, no Google line; Create account sends method.kind password → home", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await googleSetUp(page, request, () => uniqueEmail());
+    const sent = recordApi(page);
+
+    await setupBack(page).click();
+
+    await expectJoin(page);
+    await expect(page.locator("main h1")).toBeFocused();
+    await expect(page.locator("main [role=alert]")).toHaveCount(0);
+    await expect(page.getByText(catalogText(CANCELLED))).toHaveCount(0);
+    expect(sent).toEqual([]);
+
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expectSetup(page);
+    await expect(passwordField(page)).toBeVisible();
+    await expect(nameField(page)).toHaveValue("Mona G");
+    await expect(page.locator("main")).not.toContainText(containingText(GOOGLE_AS));
+    await expectSetupBack(page);
+    await passwordField(page).fill(E2E_PASSWORD);
+    const accept = nextBody(page, "/api/v1/invitations/accept");
+    await page.getByRole("button", { name: catalogText("Create account") }).click();
+
+    expect(await accept).toMatchObject({ token, method: { kind: "password" } });
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Mona G."));
+  });
+
+  test("TP-6.44 (d): password path: name 'Ann', a password and another currency typed, Choose another way, then Use a password again → the same name, password and currency, no field errors", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    await openInvitation(page, token);
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expectSetup(page);
+    await expectSetupBack(page);
+    await expect(currencyField(page)).not.toHaveValue(/^EGP\b/);
+    await nameField(page).fill("Ann");
+    await passwordField(page).fill(E2E_PASSWORD);
+    await pickCurrency(page, "EGP");
+
+    await setupBack(page).click();
+    await expectJoin(page);
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+
+    await expectSetup(page);
+    await expect(nameField(page)).toHaveValue("Ann");
+    await expect(passwordField(page)).toHaveValue(E2E_PASSWORD);
+    await expect(currencyField(page)).toHaveValue(/^EGP\b/);
+    await expect(page.locator('main [aria-invalid="true"]')).toHaveCount(0);
+    await expect(page.locator("main [role=alert]")).toHaveCount(0);
+    await expectSetupBack(page);
+  });
+
+  test("TP-6.44 (e): Choose another way while the accept is in flight is ignored: still set-up until the accept answers, then home", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    // The accept is held until released (the LLD's 2 s delay, without a timer).
+    await page.route("**/api/v1/invitations/accept", async (route) => {
+      reached();
+      await gate;
+      await route.continue();
+    });
+    await openInvitation(page, token);
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expectSetup(page);
+    await expectSetupBack(page);
+    await nameField(page).fill("Ann");
+    await passwordField(page).fill(E2E_PASSWORD);
+
+    await page.getByRole("button", { name: catalogText("Create account") }).click();
+    await held;
+    // Ignored while busy; force skips the enabled check, in case it's disabled meanwhile.
+    await setupBack(page).click({ force: true });
+
+    await expect(page.locator("main h1")).toHaveText(catalogText("Set up your account"));
+    expect(new URL(page.url()).pathname).toBe("/invite");
+    release();
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Ann."));
+  });
+
+  test("TP-6.44 (f): a hashchange to another invitation resets set-up's values: B's join, then Use a password → an empty name and the default currency", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    const second = uniqueEmail();
+    const b = await createInvitation(request, { email: second });
+    await openInvitation(page, token);
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expectSetup(page);
+    await expectSetupBack(page);
+    const defaultCurrency = await currencyField(page).inputValue();
+    expect(defaultCurrency).not.toMatch(/^EGP\b/);
+    await nameField(page).fill("Ann");
+    await pickCurrency(page, "EGP");
+
+    await page.evaluate((hash) => {
+      location.hash = hash;
+    }, `#t=${b.token}`);
+
+    await expectJoin(page);
+    await expect(emailParagraph(page, second)).toHaveCount(1);
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expectSetup(page);
+    await expect(nameField(page)).toHaveValue("");
+    await expect(currencyField(page)).toHaveValue(defaultCurrency);
+    await expectSetupBack(page);
+  });
+});
+
 test.describe("TP-6.31: disconnecting Google (F-164, HLD J-20; A-123)", () => {
   /** A signed-up password user with a connected Google account, on Sign-in & security. */
   async function linkedPasswordUser(
@@ -417,6 +801,81 @@ test.describe("TP-6.31: disconnecting Google (F-164, HLD J-20; A-123)", () => {
     await expect(stepUp).toBeHidden();
 
     await confirmDisconnect(page);
+  });
+
+  test("TP-6.31x: Disconnect answering NOT_FOUND (Google disconnected meanwhile in another tab) → the dialog closes, no message, 'Not connected', focus on the Google section's h2 (A-107)", async ({
+    page,
+    request,
+  }) => {
+    await linkedPasswordUser(page, request, "Gone Elsewhere");
+    await googleSection(page)
+      .getByRole("button", { name: catalogText("Disconnect") })
+      .click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    // The same browser session disconnects outside this page.
+    const elsewhere = await page
+      .context()
+      .request.post("/api/v1/me/google/disconnect", { headers: WEB_CLIENT, data: {} });
+    expect(elsewhere.status(), await elsewhere.text()).toBe(200);
+
+    const disconnect = page.waitForResponse(isPost("/api/v1/me/google/disconnect"));
+    await dialog.getByRole("button", { name: catalogText("Disconnect") }).click();
+
+    const answer = await disconnect;
+    expect(answer.status()).toBe(404);
+    expect(((await answer.json()) as { code: string }).code).toBe("NOT_FOUND");
+    await expect(dialog).toBeHidden();
+    await expect(googleSection(page).getByText(catalogText("Not connected"))).toBeVisible();
+    await expect(page.locator("#security-google-title")).toBeFocused();
+    await expect(toastWith(page, looseText(DISCONNECTED))).toHaveCount(0);
+    await expect(page.locator("main [role=alert]")).toHaveCount(0);
+  });
+
+  test("TP-6.31x: Disconnect answering PASSWORD_REQUIRED (the refreshed me has no password) → the dialog closes, no message, google.needPassword without Disconnect, focus on the Google section's h2 (A-107)", async ({
+    page,
+    request,
+  }) => {
+    await linkedPasswordUser(page, request, "Password Gone");
+    let passwordGone = false;
+    await page.route("**/api/v1/me/google/disconnect", (route) => {
+      passwordGone = true;
+      return route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          defined: true,
+          code: "PASSWORD_REQUIRED",
+          status: 409,
+          message: "Password required",
+        }),
+      });
+    });
+    // After the answer, `me` reads as the server's: no password.
+    await page.route("**/api/v1/me", async (route) => {
+      if (!passwordGone) return route.continue();
+      const res = await route.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      return route.fulfill({ response: res, json: { ...body, hasPassword: false } });
+    });
+    await googleSection(page)
+      .getByRole("button", { name: catalogText("Disconnect") })
+      .click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+
+    const disconnect = page.waitForResponse(isPost("/api/v1/me/google/disconnect"));
+    await dialog.getByRole("button", { name: catalogText("Disconnect") }).click();
+
+    expect((await disconnect).status()).toBe(409);
+    await expect(dialog).toBeHidden();
+    await expect(googleSection(page).getByText(looseText(NEED_PASSWORD))).toBeVisible();
+    await expect(
+      googleSection(page).getByRole("button", { name: catalogText("Disconnect") }),
+    ).toHaveCount(0);
+    await expect(page.locator("#security-google-title")).toBeFocused();
+    await expect(toastWith(page, looseText(DISCONNECTED))).toHaveCount(0);
+    await expect(page.locator("main [role=alert]")).toHaveCount(0);
   });
 
   test("TP-6.31: a Google-only user's Google section: 'Connected as {email}', google.needPassword and Add a password, no Disconnect (HLD J-20)", async ({

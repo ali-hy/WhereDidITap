@@ -1,7 +1,7 @@
 // Google sign-in when it isn't configured (identity LLD §4.7 F-81, F-84, F-88): without
 // GOOGLE_SIGNIN_* at all, and with Google but no Android client IDs. TP-6.2's "Google null",
-// TP-6.3's "Google not configured" and TP-6.10's "no Android IDs configured" cases, plus extra
-// cases ending in "x".
+// TP-6.3's "Google not configured" and TP-6.10's "no Android IDs configured" cases, TP-6.49 (b)
+// and (d), plus extra cases ending in "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { Temporal } from "@budmon/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import { buildIdentityApi, T0, type IdentityApi } from "../../support/identity.j
 import {
   buildGoogleApi,
   googleCallback,
+  googleComplete,
   googleNonce,
   googleStart,
   GOOGLE_UNAVAILABLE,
@@ -37,14 +38,46 @@ describe("Google not configured (no GOOGLE_SIGNIN_* variables)", () => {
     expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);
   });
 
-  it("TP-6.3: the callback → 303 to /sign-in?error=unavailable (relative), Cache-Control no-store, no cookies, empty body", async () => {
+  it("TP-6.3: the callback → 303 to /sign-in?error=unavailable (relative), Cache-Control no-store, no cookies, empty body; no report, no request_failed line (A-127)", async () => {
+    const reportsBefore = api.obs.reporter.events.length;
+    const linesBefore = api.obs.capture.records().length;
+
     const res = await googleCallback(api, { code: "c", state: `bmg_${"A".repeat(43)}` });
+
+    expect(api.obs.reporter.events.slice(reportsBefore)).toEqual([]);
+    expect(
+      api.obs.capture
+        .records()
+        .slice(linesBefore)
+        .filter((r) => r["event"] === "request_failed"),
+    ).toEqual([]);
 
     expect(res.status).toBe(303);
     expect(res.headers["location"]).toBe("/sign-in?error=unavailable");
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(res.headers["set-cookie"]).toBeUndefined();
     expect(res.body).toBe("");
+  });
+
+  it("TP-6.49 (b): me.googleComplete with a well-formed hand-off → 503 GOOGLE_UNAVAILABLE", async () => {
+    const h = api.testDb.database.handle;
+    const user = await userFactory(h);
+    await passwordFactory(h, user.id);
+    const session = await sessionFactory(h, {
+      userId: user.id,
+      now: NOW,
+      delivery: "cookie",
+      clientKind: "web",
+    });
+
+    const res = await googleComplete(api, `bmh_${"A".repeat(43)}`, {
+      binding: "B".repeat(43),
+      session,
+      path: "me",
+    });
+
+    expect(res.status).toBe(503);
+    expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);
   });
 
   it("TP-6.10x: auth.googleNonce → 503 GOOGLE_UNAVAILABLE", async () => {
@@ -96,6 +129,18 @@ describe("Google configured without Android client IDs", () => {
     const session = await sessionFactory(h, { userId: user.id, now: NOW });
 
     const res = await googleNonce(g, "confirm", { session });
+
+    expect(res.status).toBe(503);
+    expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);
+  });
+
+  it("TP-6.49 (d): me.googleNonce(link) → 503 GOOGLE_UNAVAILABLE", async () => {
+    const h = g.testDb.database.handle;
+    const user = await userFactory(h);
+    await passwordFactory(h, user.id);
+    const session = await sessionFactory(h, { userId: user.id, now: NOW });
+
+    const res = await googleNonce(g, "link", { session });
 
     expect(res.status).toBe(503);
     expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);

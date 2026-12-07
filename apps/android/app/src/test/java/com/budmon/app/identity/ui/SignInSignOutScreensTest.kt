@@ -1,7 +1,8 @@
 // S-3's Android screens (identity LLD §8.2's S-3 signatures and strings, A-70, A-71): SignInScreen,
 // OutboxOwnerDialog, SignOutDialog and HomeFirstRunScreen's account menu (with S-4's onSecurity,
-// A-100). TP-3.57's screen rows, plus TP-3.57x. Screens get fake lambdas that count their calls; a host that types into a field
-// keeps `form` in its own mutableStateOf (P-A-534).
+// A-100). TP-3.57's screen rows, plus TP-3.57x; S-6's sign-in order and Google hint (A-127):
+// TP-6.47. Screens get fake lambdas that count their calls; a host that types into a field keeps
+// `form` in its own mutableStateOf (P-A-534).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity.ui
 
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -37,6 +39,7 @@ import com.budmon.app.identity.SignedOutReason
 import com.budmon.app.ui.theme.AppTheme
 import com.budmon.app.ui.theme.ThemeSetting
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +95,76 @@ class SignInSignOutScreensTest {
 
     private val progress =
         SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)
+
+    // ---- SignInScreen order and the Google hint (F-208, A-127) ----
+
+    /** signin_google_hint's English (HLD J-3). */
+    private val googleHint = "Signed up with Google? Use Continue with Google."
+
+    private fun showSignIn(showGoogle: Boolean) {
+        show {
+            SignInScreen(
+                reason = SignedOutReason.None,
+                isOnline = true,
+                form = form(),
+                onEmailChange = {},
+                onPasswordChange = {},
+                onSubmit = {},
+                onHaveLink = {},
+                onPrivacy = {},
+                showGoogle = showGoogle,
+            )
+        }
+    }
+
+    private fun clickable(id: Int) = hasText(text(id)) and hasClickAction()
+
+    private fun editable(id: Int) =
+        hasContentDescription(text(id)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
+
+    /** Each matcher's single node sits lower than the previous one's (layout position, not clipped). */
+    private fun assertTopToBottom(vararg matchers: SemanticsMatcher) {
+        val tops = matchers.map { compose.onNode(it).fetchSemanticsNode().positionInRoot.y }
+        for (i in 1 until tops.size) {
+            assertTrue("node ${i + 1} (${tops[i]}) isn't below node $i (${tops[i - 1]})", tops[i] > tops[i - 1])
+        }
+    }
+
+    @Test
+    fun `TP-6_47 SignInScreen with showGoogle - Continue with Google, or, Email, Password, Forgot password, Sign in, the Google hint, the invite-only note, I have an invitation link, Privacy notice, top to bottom`() {
+        showSignIn(showGoogle = true)
+
+        assertTopToBottom(
+            clickable(R.string.signin_google),
+            hasText(text(R.string.signin_or)),
+            editable(R.string.signin_email),
+            editable(R.string.signin_password),
+            clickable(R.string.signin_forgot),
+            clickable(R.string.signin_submit),
+            hasText(googleHint),
+            hasText(text(R.string.signin_invite_only)),
+            clickable(R.string.signin_have_link),
+            clickable(R.string.signin_privacy),
+        )
+    }
+
+    @Test
+    fun `TP-6_47 SignInScreen without showGoogle - no Continue with Google, no or, no Google hint, the rest in the same order`() {
+        showSignIn(showGoogle = false)
+
+        compose.onAllNodes(hasText("Continue with Google", substring = true)).assertCountEquals(0)
+        compose.onAllNodes(hasText(text(R.string.signin_or))).assertCountEquals(0)
+        compose.onAllNodes(hasText("Signed up with Google?", substring = true)).assertCountEquals(0)
+        assertTopToBottom(
+            editable(R.string.signin_email),
+            editable(R.string.signin_password),
+            clickable(R.string.signin_forgot),
+            clickable(R.string.signin_submit),
+            hasText(text(R.string.signin_invite_only)),
+            clickable(R.string.signin_have_link),
+            clickable(R.string.signin_privacy),
+        )
+    }
 
     // ---- SignInScreen (F-208) ----
 

@@ -1,5 +1,6 @@
 // S-1's Android screens and the link route (identity LLD §8.2, A-49's signatures; F-208, F-211, F-212;
-// A-45 texts, A-47 privacy links, A-48 link-screen strings, A-60 ask lines). TP-1.47, plus TP-1.47x.
+// A-45 texts, A-47 privacy links, A-48 link-screen strings, A-60 ask lines). TP-1.47, plus TP-1.47x;
+// S-6's set-up Google line (A-126): TP-6.45.
 // Screens get fake lambdas that count their calls; InvitationLinkRoute runs with https://budmon.com/.
 // SignInScreen has S-3's signature (§8.2, A-70): the form's state and callbacks before `modifier`.
 // TP-1.47's ViewModel part (formError with no inviter) is in InviteViewModelTest.
@@ -17,12 +18,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -266,6 +270,62 @@ class InviteScreensTest {
         compose.onNodeWithText("There's no room for new people right now. The administrator has been told.")
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    // ---- Set-up's Google line (F-212, A-126; HLD J-2) ----
+
+    private val googleAs = "You'll sign in with Google as"
+
+    private fun showSetUp(googleEmail: String?) {
+        show {
+            SetUpAccountScreen(
+                email = "a@x.test",
+                options = SignUpOptions(currencies = listOf("EGP", "USD"), locales = listOf("en", "ar")),
+                form = form(),
+                onNameChange = {},
+                onPasswordChange = {},
+                onCurrencyChange = {},
+                onTimeZoneChange = {},
+                onLanguageChange = {},
+                onSubmit = {},
+                onPrivacy = {},
+                googleEmail = googleEmail,
+            )
+        }
+    }
+
+    private fun passwordFields() =
+        compose.onAllNodes(hasSetTextAction() and hasContentDescription(text(R.string.setup_password)))
+
+    @Test
+    fun `TP-6_45 SetUpAccountScreen with googleEmail equal to email after trim and lowercase - the invited email, no Google line, no password field`() {
+        showSetUp(googleEmail = " A@X.test ")
+
+        compose.onNodeWithText("a@x.test", substring = true).assertIsDisplayed()
+        compose.onAllNodes(hasText(googleAs, substring = true)).assertCountEquals(0)
+        passwordFields().assertCountEquals(0)
+    }
+
+    @Test
+    fun `TP-6_45 SetUpAccountScreen with another googleEmail - the invited email, then the Google line with it, no password field`() {
+        showSetUp(googleEmail = "g@other.test")
+
+        val invited = compose.onNode(hasText("a@x.test", substring = true) and !hasText(googleAs, substring = true))
+        invited.assertIsDisplayed()
+        val line = compose.onNode(hasText(googleAs, substring = true))
+        line.assertIsDisplayed()
+        line.assert(hasText("g@other.test", substring = true))
+        assertTrue(invited.getBoundsInRoot().top < line.getBoundsInRoot().top)
+        passwordFields().assertCountEquals(0)
+    }
+
+    @Test
+    fun `TP-6_45 SetUpAccountScreen with googleEmail null - no Google line, the password field shown`() {
+        showSetUp(googleEmail = null)
+
+        compose.onNodeWithText("a@x.test", substring = true).assertIsDisplayed()
+        compose.onAllNodes(hasText(googleAs, substring = true)).assertCountEquals(0)
+        passwordFields().assertCountEquals(1)
     }
 
     // ---- Link screen (F-211, A-48) ----

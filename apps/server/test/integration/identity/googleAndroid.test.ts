@@ -1,7 +1,8 @@
 // The Android Google flow (identity LLD §4.7 F-84, F-85, F-86; §5.2, §5.3): a nonce, then an ID
 // token from Credential Manager (aud = the web client, azp = an Android client), over HTTP against
-// §10.1's fake Google's keys. TP-6.10, plus extra cases ending in "x". TP-6.10's "no Android IDs
-// configured" case is in googleUnconfigured.test.ts.
+// §10.1's fake Google's keys. TP-6.10, TP-6.49 (a) and (c), plus extra cases ending in "x".
+// TP-6.10's "no Android IDs configured" case and TP-6.49 (b), (d) are in
+// googleUnconfigured.test.ts.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { Temporal } from "@budmon/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -358,5 +359,49 @@ describe("TP-6.10x: me.googleNonce and me.googleAndroid (link and confirm on And
       confirmedUntil: wire(NOW.add({ minutes: 10 })),
     });
     expect(ms((await sessionsOf(h, user.id))[0]?.["confirmed_at"])).toBe(NOW.epochMilliseconds);
+  });
+});
+
+describe("TP-6.49: me.google* errors from §5.3 (F-84, F-85; A-127)", () => {
+  const challengeCount = async (): Promise<unknown> =>
+    (await h.executeSql("SELECT count(*)::int AS n FROM auth_challenges")).rows[0]?.["n"];
+
+  it("TP-6.49 (a): me.googleNonce(confirm) for a user with no linked Google → 400 GOOGLE_ACCOUNT_MISMATCH with data {} (no email key); no challenge row added", async () => {
+    const user = await userFactory(h);
+    await passwordFactory(h, user.id);
+    const session = await sessionFactory(h, { userId: user.id, now: NOW, confirmedAt: STALE });
+    const before = await challengeCount();
+
+    const res = await googleNonce(g, "confirm", { session });
+
+    expect(res.status).toBe(400);
+    expect(errorOf(res)).toEqual({
+      defined: true,
+      code: "GOOGLE_ACCOUNT_MISMATCH",
+      status: 400,
+      message: "Wrong Google account",
+      data: {},
+    });
+    expect(await challengeCount()).toBe(before);
+  });
+
+  it("TP-6.49 (c): me.googleNonce(link) after a step-up, then me.googleAndroid while the JWKS endpoint fails → 503 GOOGLE_UNAVAILABLE, the nonce unconsumed", async () => {
+    const user = await userFactory(h);
+    await passwordFactory(h, user.id);
+    const session = await sessionFactory(h, { userId: user.id, now: NOW });
+    const nonceRes = await googleNonce(g, "link", { session });
+    expect(nonceRes.status, nonceRes.body).toBe(200);
+    const { nonce } = nonceRes.json() as { nonce: string };
+    const idToken = androidIdToken(g, { sub: "s-49c", email: "tp649c@example.com", nonce });
+    g.fake.failJwks(new TypeError("fetch failed"));
+
+    const res = await googleAndroid(g, { idToken }, { session });
+
+    expect(res.status).toBe(503);
+    expect(errorOf(res)).toEqual(GOOGLE_UNAVAILABLE);
+    const rows = await challengeRows(h, "google_nonce");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.["consumed_at"]).toBeNull();
+    expect(await googleIdentityOf(h, user.id)).toBeUndefined();
   });
 });
