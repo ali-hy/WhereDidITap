@@ -1,11 +1,11 @@
 // Identity's factories (identity LLD §10.1), owned by the test-architect. Each writes through
-// identity's repos on a DbHandle and returns what tests need (plain tokens included). Later slices
-// add the export factory.
+// identity's repos on a DbHandle and returns what tests need (plain tokens included).
 import { createHmac, randomBytes } from "node:crypto";
 import { Temporal, uuidv7Generator } from "@budmon/shared";
 import type { DbHandle } from "../../src/platform/db/types.js";
 import type { ApiSecretsCipher } from "../../src/platform/crypto/apiSecrets.js";
 import * as bansRepo from "../../src/identity/bansRepo.js";
+import * as exportsRepo from "../../src/identity/exportsRepo.js";
 import * as invitationsRepo from "../../src/identity/invitationsRepo.js";
 import * as twoStepRepo from "../../src/identity/twoStepRepo.js";
 import * as knownDevicesRepo from "../../src/identity/knownDevicesRepo.js";
@@ -206,6 +206,20 @@ export async function acceptInvitationRow(
   at: Temporal.Instant,
 ): Promise<void> {
   await invitationsRepo.markAccepted(h, invitationId, userId, toDate(at));
+}
+
+/** A queued data export for `userId`, requested at `now` (§10.1's exportFactory). */
+export async function exportFactory(
+  h: DbHandle,
+  input: { userId: string; now: Temporal.Instant },
+): Promise<{ exportId: string }> {
+  const exportId = ids.next();
+  await exportsRepo.insertQueued(h, {
+    id: exportId,
+    userId: input.userId,
+    requestedAt: toDate(input.now),
+  });
+  return { exportId };
 }
 
 /** Bans `email` (no banning user). */

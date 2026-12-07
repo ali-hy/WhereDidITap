@@ -1,6 +1,7 @@
 // F-212 InviteViewModel over F-204 AuthRepository and MockWebServer (identity LLD §4.15, A-37,
 // A-41, A-58). TP-1.34's ViewModel rows, TP-1.47's formError, TP-1.55's Android part, TP-3.48 (k)
-// (A-77), TP-3.57's A-86 cases for the owner dialog, plus TP-1.34x.
+// (A-77), TP-3.57's A-86 cases for the owner dialog, plus TP-1.34x. S-7: TP-7.35's InviteViewModel part
+// (A-51, a name with a control character), plus TP-7.35x.
 // S-3 setup (A-69, §8.2): InviteViewModel(repository, guard) with TP-3.48's guard (a MockK OutboxDao
 // over `entries`, empty unless a test fills it, and a relaxed MockK OutboxRepository); the store is
 // written only after guard.complete.
@@ -214,6 +215,64 @@ class InviteViewModelTest {
         vm.backToJoin()
         assertTrue(vm.state is InviteState.Join)
         assertEquals("violet staircase umbrella", vm.password)
+    }
+
+    // ---- S-7: a name with a control character (A-51) ----
+
+    @Test
+    fun `TP-7_35 name Mona BEL - nameError profile_name_invalid_characters and no request`() = runTest {
+        val vm = viewModel()
+        toSetUp(vm)
+        vm.name = "Mona\u0007"
+        vm.password = "violet staircase umbrella"
+        var called = false
+
+        vm.submit { called = true }
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(R.string.profile_name_invalid_characters, vm.nameError)
+        assertNull(vm.passwordError)
+        assertTrue(acceptBodies().isEmpty())
+        assertEquals(false, called)
+    }
+
+    @Test
+    fun `TP-7_35x a control character anywhere (U+0001 first, U+007F last) - the same nameError, no request`() = runTest {
+        val vm = viewModel()
+        toSetUp(vm)
+        vm.password = "violet staircase umbrella"
+
+        for (name in listOf("\u0001Mona", "Mo\u001Fna", "Mona\u007F")) {
+            vm.name = name
+            vm.submit { }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(name, R.string.profile_name_invalid_characters, vm.nameError)
+        }
+        assertTrue(acceptBodies().isEmpty())
+    }
+
+    @Test
+    fun `TP-7_35 VALIDATION_FAILED with displayName invalid_format from the server - nameError profile_name_invalid_characters`() = runTest {
+        answers["/api/v1/invitations/accept"] = {
+            defined(
+                "VALIDATION_FAILED",
+                400,
+                "Validation failed",
+                """{"issues":[{"path":["displayName"],"code":"invalid_format","message":"Invalid format"}]}""",
+            )
+        }
+        val vm = viewModel()
+        toSetUp(vm)
+        vm.name = "Mona Hassan"
+        vm.password = "violet staircase umbrella"
+
+        vm.submit { }
+        await("nameError") { vm.nameError != null }
+
+        assertEquals(R.string.profile_name_invalid_characters, vm.nameError)
+        assertEquals(1, acceptBodies().size)
+        assertTrue(vm.state is InviteState.SetUp)
     }
 
     // ---- Review B-7 (A-37, A-41, A-45), changed in S-3 (A-69) ----

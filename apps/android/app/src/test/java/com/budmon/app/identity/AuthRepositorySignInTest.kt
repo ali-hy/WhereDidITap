@@ -11,6 +11,7 @@ import com.budmon.app.core.outbox.OutboxDao
 import com.budmon.app.core.outbox.OutboxRepository
 import com.budmon.app.identity.net.AuthInterceptor
 import com.budmon.app.identity.store.TokenStore
+import com.budmon.app.ui.theme.ThemeSetting
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -68,6 +69,7 @@ class AuthRepositorySignInTest {
         baseCurrency = "EGP",
         status = "active",
         isOwner = false,
+        theme = ThemeSetting.SYSTEM,
     )
     private val tokensX = wireTokens('X')
     private val tokensY = wireTokens('Y')

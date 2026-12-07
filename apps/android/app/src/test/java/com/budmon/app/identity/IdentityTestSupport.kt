@@ -3,7 +3,9 @@
 // - testTokenStore(): the real TokenStore over an in-memory AES key (A-7, A-8, A-37).
 // - ME and meJson(): one Me and its wire JSON (MeSchema; `twoStep` from Me's S-4 fields, A-99;
 //   hasPassword, passwordUpdatedAt and confirmedUntil from Me's S-5 fields, A-113; `google` from
-//   S-6's googleEmail, A-123).
+//   S-6's googleEmail, A-123; `theme` from S-7's Me.theme, A-24).
+// - testThemeSettings(): a real ThemeSettingStore over its own temporary DataStore file (S-7, A-24);
+//   current() reads its value.
 // - eventually(): polls a condition (the repository runs on Dispatchers.IO, outside virtual time).
 // - Wire JSON for S-3's auth answers (§5.2: SessionTokens, SignInResult, auth.refresh's output).
 // - PathDispatcher: a MockWebServer dispatcher answering by path and recording each request.
@@ -11,14 +13,24 @@
 package com.budmon.app.identity
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.budmon.app.identity.store.StoredSession
 import com.budmon.app.identity.store.TokenCipher
 import com.budmon.app.identity.store.TokenStore
+import com.budmon.app.ui.theme.ThemeSetting
+import com.budmon.app.ui.theme.ThemeSettingStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.fail
+import java.io.File
+import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -39,7 +51,21 @@ val ME = Me(
     baseCurrency = "EGP",
     status = "active",
     isOwner = false,
+    theme = ThemeSetting.SYSTEM,
 )
+
+/** A real ThemeSettingStore over a fresh DataStore file of its own (absent value: SYSTEM). */
+fun testThemeSettings(): ThemeSettingStore {
+    val dir = Files.createTempDirectory("ui_prefs").toFile().apply { deleteOnExit() }
+    val dataStore = PreferenceDataStoreFactory.create(
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        produceFile = { File(dir, "ui_prefs.preferences_pb") },
+    )
+    return ThemeSettingStore(dataStore)
+}
+
+/** The store's value now. */
+fun ThemeSettingStore.current(): ThemeSetting = runBlocking { setting.first() }
 
 /**
  * `me`'s JSON as `me.get` answers it (MeSchema; S-5's fields from Me's, A-113). [google] is the
@@ -52,7 +78,7 @@ fun meJson(
     val googlePart = if (google == null) "" else "\"google\":$google,"
     return """
     {"id":"${me.id}","email":"${me.email}","displayName":"${me.displayName}","locale":"${me.locale}",
-     "timeZone":"${me.timeZone}","baseCurrency":"${me.baseCurrency}","status":"${me.status}",
+     "timeZone":"${me.timeZone}","theme":"${me.theme.wire}","baseCurrency":"${me.baseCurrency}","status":"${me.status}",
      "deletionScheduledFor":null,"isOwner":${me.isOwner},"hasPassword":${me.hasPassword},
      "passwordUpdatedAt":${jsonInstant(me.passwordUpdatedAt)},$googlePart
      "twoStep":{"enabled":${me.twoStepEnabled},"recoveryCodesLeft":${me.recoveryCodesLeft},

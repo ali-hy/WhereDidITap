@@ -1,5 +1,5 @@
-// me.get (F-56; identity LLD §5.3) and default deny over the whole contract (TP-0.26, as of S-6).
-// TP-3.23, TP-0.26, plus extra cases ending in "x".
+// me.get (F-56; identity LLD §5.3) and default deny over the whole contract (TP-0.26, as of S-7).
+// TP-3.23 (with S-7's `theme`, A-24), TP-0.26, plus extra cases ending in "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { contract, listProcedures } from "@budmon/contract";
 import { Temporal } from "@budmon/shared";
@@ -74,6 +74,7 @@ describe("TP-3.23: me.get", () => {
       displayName: "Mona Hassan",
       locale: "en",
       timeZone: "Africa/Cairo",
+      theme: "system",
       baseCurrency: "EGP",
       status: "active",
       deletionScheduledFor: null,
@@ -157,6 +158,7 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
     "me.googleComplete": { handoff: `bmh_${"A".repeat(43)}`, tokenDelivery: "cookie" },
     "me.googleNonce": { intent: "link" },
     "me.googleAndroid": { idToken: "x.y.z" },
+    "me.updateProfile": { displayName: "Mona" },
   };
 
   it("TP-0.26: S-1's public identity procedures are in PUBLIC_PROCEDURES", () => {
@@ -226,6 +228,11 @@ describe("TP-0.26: default deny over every procedure in the contract", () => {
     ];
     expect(procedures.map((p) => p.path)).toEqual(expect.arrayContaining(authed));
     for (const path of authed) expect(PUBLIC_PROCEDURES.has(path), path).toBe(false);
+  });
+
+  it("TP-0.26 (S-7): me.updateProfile is in the contract and not public", () => {
+    expect(procedures.map((p) => p.path)).toContain("me.updateProfile");
+    expect(PUBLIC_PROCEDURES.has("me.updateProfile")).toBe(false);
   });
 
   it("TP-0.26: without credentials every non-public procedure answers 401 UNAUTHENTICATED, and no public one does", async () => {

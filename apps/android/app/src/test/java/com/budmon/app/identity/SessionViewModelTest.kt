@@ -1,11 +1,13 @@
 // F-207 SessionViewModel (identity LLD §4.15, A-37, A-68, A-101). TP-3.49 rows (a) to (i), and S-3's
 // rows (k) to (m); row (j) is SessionNotLoadedTest. Plus extra cases TP-3.49x. S-4: TP-4.41 row (f),
-// onMeUpdated, plus TP-4.41x.
+// onMeUpdated, plus TP-4.41x. S-7: TP-7.33's SessionViewModel part (F-207's theme write, A-24), plus
+// TP-7.33x.
 //
 // Setup per TP-3.49: the real TokenStore over an in-memory key (resetAll() first; "clear()" is
 // checked as read() == null); Clock.fixed; a MockK ConnectivityMonitor over a MutableStateFlow; a real
 // SessionEvents; the ViewModel built as SessionViewModel(repository, tokenStore, connectivity, clock,
-// sessionEvents, backgroundScope) (S-3, A-68), then onForeground(). Rows (a) to (c), (i), (k) and (l)
+// sessionEvents, themeSettings, backgroundScope) (S-3, A-68; S-7 adds a real ThemeSettingStore over a
+// temporary DataStore), then onForeground(). Rows (a) to (c), (i), (k) and (l)
 // use MockWebServer and the real AuthRepository ((k) and (l) over F-202 and F-203, as AppModule's
 // client); rows (d) to (h) a MockK AuthRepository whose getMe() follows a script, each answer after
 // PROBE_MS of virtual time.
@@ -17,6 +19,7 @@ import com.budmon.app.core.network.ConnectivityMonitor
 import com.budmon.app.identity.net.AuthInterceptor
 import com.budmon.app.identity.net.TokenRefreshAuthenticator
 import com.budmon.app.identity.store.TokenStore
+import com.budmon.app.ui.theme.ThemeSetting
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -58,6 +61,7 @@ class SessionViewModelTest {
     private val connectivity = mockk<ConnectivityMonitor> { every { isOnline } returns online }
     private val server = MockWebServer()
     private val sessionEvents = SessionEvents()
+    private val themeSettings = testThemeSettings()
 
     /** The scripted getMe(): each call takes the next answer (the last one repeats). */
     private val script = ArrayDeque<suspend () -> Me>()
@@ -91,7 +95,8 @@ class SessionViewModelTest {
     }
 
     private fun TestScope.viewModel(repository: AuthRepository): SessionViewModel =
-        SessionViewModel(repository, store, connectivity, clock, sessionEvents, backgroundScope).also { it.onForeground() }
+        SessionViewModel(repository, store, connectivity, clock, sessionEvents, themeSettings, backgroundScope)
+            .also { it.onForeground() }
 
     private fun realRepository() = AuthRepository(OkHttpClient(), server.url("/"), store, mockk(relaxed = true))
 
@@ -478,5 +483,101 @@ class SessionViewModelTest {
 
         assertEquals(SessionUiState.SignedIn(updated), vm.state.value)
         assertEquals("no probe once the state left SignedIn(null)", 1, probes)
+    }
+
+    // ---- S-7: the appearance setting (F-207, A-24) ----
+
+    private val dark = ME.copy(theme = ThemeSetting.DARK)
+    private val light = ME.copy(theme = ThemeSetting.LIGHT)
+
+    /** Waits (real time, running the test dispatcher) until the store holds [expected]. */
+    private fun TestScope.awaitTheme(expected: ThemeSetting) =
+        eventually("ThemeSettingStore holds $expected", step = { runCurrent() }) { themeSettings.current() == expected }
+
+    @Test
+    fun `TP-7_33 SignedIn(me) with theme DARK from the probe - ThemeSettingStore holds dark`() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(meJson(dark)))
+        server.start()
+        store.save(storedSession(now.plusSeconds(3600)))
+        assertEquals(ThemeSetting.SYSTEM, themeSettings.current())
+
+        val vm = viewModel(realRepository())
+
+        assertEquals(SessionUiState.SignedIn(dark), vm.settled())
+        awaitTheme(ThemeSetting.DARK)
+    }
+
+    @Test
+    fun `TP-7_33 sign-out (onSignedOut) keeps dark`() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(meJson(dark)))
+        server.start()
+        store.save(storedSession(now.plusSeconds(3600)))
+        val vm = viewModel(realRepository())
+        assertEquals(SessionUiState.SignedIn(dark), vm.settled())
+        awaitTheme(ThemeSetting.DARK)
+
+        vm.onSignedOut()
+        runCurrent()
+
+        assertEquals(SessionUiState.SignedOut(SignedOutReason.None), vm.state.value)
+        assertEquals(ThemeSetting.DARK, themeSettings.current())
+    }
+
+    @Test
+    fun `TP-7_33x the session ending (SessionEvent Ended) keeps dark`() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(meJson(dark)))
+        server.start()
+        store.save(storedSession(now.plusSeconds(3600)))
+        val vm = viewModel(realRepository())
+        assertEquals(SessionUiState.SignedIn(dark), vm.settled())
+        awaitTheme(ThemeSetting.DARK)
+
+        sessionEvents.emit(SessionEvent.Ended)
+        runCurrent()
+
+        assertEquals(SessionUiState.SignedOut(SignedOutReason.Ended), vm.state.value)
+        assertEquals(ThemeSetting.DARK, themeSettings.current())
+    }
+
+    @Test
+    fun `TP-7_33x onSignedIn(me with LIGHT) writes light`() = runTest {
+        server.start()
+        themeSettings.set(ThemeSetting.DARK)
+        val vm = viewModel(scripted)
+        assertEquals(SessionUiState.SignedOut(SignedOutReason.None), vm.settled())
+
+        vm.onSignedIn(light)
+
+        assertEquals(SessionUiState.SignedIn(light), vm.state.value)
+        awaitTheme(ThemeSetting.LIGHT)
+    }
+
+    @Test
+    fun `TP-7_33x onMeUpdated(me with DARK) in SignedIn(me) - writes dark (the profile's save follows through here)`() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(meJson(light)))
+        server.start()
+        store.save(storedSession(now.plusSeconds(3600)))
+        val vm = viewModel(realRepository())
+        assertEquals(SessionUiState.SignedIn(light), vm.settled())
+        awaitTheme(ThemeSetting.LIGHT)
+
+        vm.onMeUpdated(dark)
+        runCurrent()
+
+        assertEquals(SessionUiState.SignedIn(dark), vm.state.value)
+        awaitTheme(ThemeSetting.DARK)
+    }
+
+    @Test
+    fun `TP-7_33x SignedIn(null) after a failed probe leaves the device's value`() = runTest {
+        themeSettings.set(ThemeSetting.DARK)
+        store.save(storedSession(now.plusSeconds(3600)))
+        script.add(fails(ApiError.Network))
+        val vm = viewModel(scripted)
+
+        assertEquals(SessionUiState.SignedIn(null, ApiError.Network), vm.settled())
+        runCurrent()
+
+        assertEquals(ThemeSetting.DARK, themeSettings.current())
     }
 }
