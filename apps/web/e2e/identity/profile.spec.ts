@@ -26,8 +26,14 @@ import {
   type Page,
 } from "../identity.js";
 
+/** §8.1 `profile.saved`. */
 const SAVED = "Saved.";
 const INVALID_CHARACTERS = "Remove the hidden characters from your name.";
+/** §8.1 `validation.invalid`: the field text for identity's own issue codes (P-F-213). */
+const INVALID_VALUE = "Enter a valid value.";
+/** F-203 `error.unavailable` (503 or no connection), with `{appName}` = wDit. */
+const UNAVAILABLE = "wDit is temporarily unavailable. Try again in a few minutes.";
+const OPTIONS_PATH = "/api/v1/auth/sign-up-options";
 const PROFILE_PATH = "/api/v1/me/profile";
 const PAGE_NAME = "Profile & preferences";
 
@@ -120,8 +126,8 @@ async function expectSuccessToast(page: Page, text: string): Promise<void> {
   );
 }
 
-/** A `400 VALIDATION_FAILED` envelope whose one issue is displayName invalid_format. */
-const nameInvalidFormat = {
+/** A `400 VALIDATION_FAILED` envelope with one issue on `field` (§6's codes and messages). */
+const validationFailed = (field: string, code: string, message: string) => ({
   status: 400,
   contentType: "application/json",
   body: JSON.stringify({
@@ -129,11 +135,11 @@ const nameInvalidFormat = {
     code: "VALIDATION_FAILED",
     status: 400,
     message: "Validation failed",
-    data: {
-      issues: [{ path: ["displayName"], code: "invalid_format", message: "Invalid format" }],
-    },
+    data: { issues: [{ path: [field], code, message }] },
   }),
-};
+});
+
+const nameInvalidFormat = validationFailed("displayName", "invalid_format", "Invalid format");
 
 /** The name field shows A-51's message as its own error (inline, described by it). */
 async function expectInvalidCharacters(page: Page, field: Locator): Promise<void> {
@@ -198,6 +204,34 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
     expect(posts.bodies).toEqual([]);
     await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
     await expect(saveButton(page)).toBeFocused();
+  });
+
+  test("TP-7.30x: name and currency changed → Save changes, then Change currency → exactly one me.updateProfile with both fields, then 'Saved.' (A-141)", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Both Fields Person");
+    await openProfile(page);
+    const posts = recordProfilePosts(page);
+    const code = (await currencyField(page).inputValue()).startsWith("EUR") ? "GBP" : "EUR";
+
+    await nameField(page).fill("Both Fields Renamed");
+    await pick(currencyField(page), code);
+    await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
+    await saveButton(page).click();
+    const dialog = currencyDialog(page);
+    await expect(dialog).toBeVisible();
+    expect(posts.bodies).toEqual([]);
+
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await dialog.getByRole("button", { name: catalogText("Change currency") }).click();
+    const answer = await saved;
+
+    expect(answer.status(), await answer.text()).toBe(200);
+    await expectSuccessToast(page, SAVED);
+    expect(posts.bodies).toEqual([{ displayName: "Both Fields Renamed", baseCurrency: code }]);
+    const me = (await answer.json()) as { displayName: string; baseCurrency: string };
+    expect(me).toMatchObject({ displayName: "Both Fields Renamed", baseCurrency: code });
   });
 
   test("TP-7.30: change the language to en-XA → Save changes → <html lang='en-XA'> and the title t(app.documentTitle, { page: <h1> }) in en-XA, without a reload", async ({
@@ -359,6 +393,23 @@ test.describe("TP-7.32: Appearance (A-24, F-152, F-163)", () => {
     expect(await page.evaluate(() => localStorage.getItem("budmon.theme"))).not.toBe("dark");
   });
 
+  test("TP-7.32x: a theme-only save sends exactly { theme: 'dark' } (changed fields only)", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Theme Body Person");
+    await openProfile(page);
+    const posts = recordProfilePosts(page);
+
+    await appearance(page).getByText(catalogText("Dark")).click();
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await saveButton(page).click();
+    const answer = await saved;
+
+    expect(answer.status(), await answer.text()).toBe(200);
+    expect(posts.bodies).toEqual([{ theme: "dark" }]);
+  });
+
   test("TP-7.32x: the group shows System, Light, Dark and the hint 'System follows your device's setting.'", async ({
     page,
     request,
@@ -449,6 +500,156 @@ test.describe("TP-7.34: a name with a control character (A-51, F-159, F-163)", (
     expect((await answered).status()).toBe(400);
 
     await expectInvalidCharacters(page, nameField(page));
+  });
+});
+
+/** The form's own error summary (P-F-213's `FormErrorSummary`, `role="alert"`). */
+const formSummary = (page: Page): Locator => main(page).locator("form").getByRole("alert");
+
+/** `field` carries `text` as its error: shown, `aria-invalid`, in its description, and focused. */
+async function expectFieldError(page: Page, field: Locator, text: string): Promise<void> {
+  await expect(main(page).getByText(looseText(text))).toBeVisible();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveAccessibleDescription(looseAnywhere(text));
+  await expect(field).toBeFocused();
+}
+
+/** A zone other than the user's own (the e2e user's zone depends on the browser's). */
+async function otherZone(page: Page): Promise<string> {
+  return (await zoneIdShown(page)) === "Africa/Cairo" ? "Asia/Tokyo" : "Africa/Cairo";
+}
+
+test.describe("TP-7.30x: the profile page's server errors, load failure and refresh (F-163, P-F-213, P-A-399, F-203)", () => {
+  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED baseCurrency unknown_currency → 'Enter a valid value.' under Base currency, aria-invalid, focus on it, no summary, the code kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Unknown Currency");
+    await openProfile(page);
+    const code = (await currencyField(page).inputValue()).startsWith("EUR") ? "GBP" : "EUR";
+    await page.route(`**${PROFILE_PATH}`, (route) =>
+      route.fulfill(validationFailed("baseCurrency", "unknown_currency", "Unknown currency")),
+    );
+    await pick(currencyField(page), code);
+    await saveButton(page).click();
+    const dialog = currencyDialog(page);
+    await expect(dialog).toBeVisible();
+
+    const answered = page.waitForResponse(isPost(PROFILE_PATH));
+    await dialog.getByRole("button", { name: catalogText("Change currency") }).click();
+    expect((await answered).status()).toBe(400);
+
+    await expect(dialog).toBeHidden();
+    await expectFieldError(page, currencyField(page), INVALID_VALUE);
+    await expect(formSummary(page)).toHaveCount(0);
+    await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
+    await expect(toastWith(page, looseText(SAVED))).toHaveCount(0);
+  });
+
+  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED timeZone invalid_time_zone → 'Enter a valid value.' under Time zone, aria-invalid, focus on it, no summary, the zone kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Invalid Zone");
+    await openProfile(page);
+    const target = await otherZone(page);
+    await page.route(`**${PROFILE_PATH}`, (route) =>
+      route.fulfill(validationFailed("timeZone", "invalid_time_zone", "Invalid time zone")),
+    );
+    await pick(zoneField(page), target);
+    await expect(zoneField(page)).toHaveValue(new RegExp(`^${target}\\b`));
+
+    const answered = page.waitForResponse(isPost(PROFILE_PATH));
+    await saveButton(page).click();
+    expect((await answered).status()).toBe(400);
+
+    await expectFieldError(page, zoneField(page), INVALID_VALUE);
+    await expect(formSummary(page)).toHaveCount(0);
+    await expect(zoneField(page)).toHaveValue(new RegExp(`^${target}\\b`));
+    await expect(toastWith(page, looseText(SAVED))).toHaveCount(0);
+  });
+
+  for (const failure of ["503", "a network abort"] as const) {
+    test(`TP-7.30x: me.updateProfile failing with ${failure} → the form's role="alert" summary with the mutation text, focused; the fields keep their values and Save changes stays enabled`, async ({
+      page,
+      request,
+    }) => {
+      await signedInUser(page, request, "Failing Save");
+      await openProfile(page);
+      const target = await otherZone(page);
+      await page.route(`**${PROFILE_PATH}`, (route) =>
+        failure === "503"
+          ? route.fulfill({ status: 503, contentType: "text/plain", body: "Service Unavailable" })
+          : route.abort("connectionrefused"),
+      );
+      await nameField(page).fill("Failing Save Renamed");
+      await pick(zoneField(page), target);
+
+      await saveButton(page).click();
+
+      const summary = formSummary(page);
+      await expect(summary).toHaveCount(1);
+      await expect(summary).toHaveText(looseText(UNAVAILABLE));
+      await expect(summary).toBeFocused();
+      await expect(nameField(page)).toHaveValue("Failing Save Renamed");
+      await expect(zoneField(page)).toHaveValue(new RegExp(`^${target}\\b`));
+      await expect(saveButton(page)).toBeEnabled();
+      await expect(toastWith(page, looseText(SAVED))).toHaveCount(0);
+    });
+  }
+
+  test("TP-7.30x: auth.signUpOptions failing (503) → the unavailable text in a role='alert' with Try again and no form; Try again succeeding shows the form (HLD S-9: load failure → P-S-2)", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Options Fail");
+    let reads = 0;
+    await page.route(`**${OPTIONS_PATH}`, async (route) => {
+      reads += 1;
+      if (reads === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "text/plain",
+          body: "Service Unavailable",
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto("/settings/profile");
+
+    const alert = main(page).getByRole("alert");
+    await expect(alert).toHaveText(looseText(UNAVAILABLE));
+    const retry = main(page).getByRole("button", { name: catalogText("Try again") });
+    await expect(retry).toBeVisible();
+    await expect(nameField(page)).toHaveCount(0);
+
+    await retry.click();
+
+    await expect(nameField(page)).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    expect(reads).toBe(2);
+  });
+
+  test("TP-7.30x: a saved time-zone change invalidates every query: the page's auth.signUpOptions is read again", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Refresh Person");
+    await openProfile(page);
+    const target = await otherZone(page);
+    let optionReads = 0;
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === OPTIONS_PATH) optionReads += 1;
+    });
+    await pick(zoneField(page), target);
+
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await saveButton(page).click();
+    expect((await saved).status()).toBe(200);
+
+    await expect.poll(() => optionReads).toBeGreaterThan(0);
   });
 });
 
