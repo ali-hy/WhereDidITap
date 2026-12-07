@@ -1200,6 +1200,8 @@ test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-1
     await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Auto Two Step."));
     const { auth } = await enableTwoStep(page, { acknowledge: true });
     await signOutFromMenu(page);
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
     await useGoogleAccount(page, googleAccount({ email: user.email }));
     await page.goto("/sign-in");
 
