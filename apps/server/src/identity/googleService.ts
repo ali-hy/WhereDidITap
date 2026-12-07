@@ -628,9 +628,30 @@ async function resolveSignUp(
     status: "sign_up",
     signUpTicket,
     googleEmail: email,
-    suggestedName: input.claims.name,
+    suggestedName: suggestDisplayName(input.claims.name),
     returnTo: input.returnTo,
   };
+}
+
+const SUGGESTED_NAME_MAX = 80;
+
+/** Shapes Google's name for set-up's field: NFC, trimmed, whole graphemes within 80 code points; null if empty. */
+export function suggestDisplayName(name: string | null): string | null {
+  if (name === null) return null;
+  const s = name.normalize("NFC").trim();
+  let result = s;
+  if (Array.from(s).length > SUGGESTED_NAME_MAX) {
+    result = "";
+    let count = 0;
+    for (const { segment } of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(s)) {
+      const size = Array.from(segment).length;
+      if (count + size > SUGGESTED_NAME_MAX) break;
+      result += segment;
+      count += size;
+    }
+    result = result.trimEnd();
+  }
+  return result === "" ? null : result;
 }
 
 async function resolveLink(
