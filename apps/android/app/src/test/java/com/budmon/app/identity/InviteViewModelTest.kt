@@ -1,7 +1,7 @@
 // F-212 InviteViewModel over F-204 AuthRepository and MockWebServer (identity LLD §4.15, A-37,
 // A-41, A-58). TP-1.34's ViewModel rows, TP-1.47's formError, TP-1.55's Android part, TP-3.48 (k)
 // (A-77), TP-3.57's A-86 cases for the owner dialog, plus TP-1.34x. S-7: TP-7.35's InviteViewModel part
-// (A-51, a name with a control character), plus TP-7.35x.
+// (A-51, a name with a control character), plus TP-7.35x. TP-7.39 (d) and TP-7.39x (A-145, the name trim).
 // S-3 setup (A-69, §8.2): InviteViewModel(repository, guard) with TP-3.48's guard (a MockK OutboxDao
 // over `entries`, empty unless a test fills it, and a relaxed MockK OutboxRepository); the store is
 // written only after guard.complete.
@@ -273,6 +273,37 @@ class InviteViewModelTest {
         assertEquals(R.string.profile_name_invalid_characters, vm.nameError)
         assertEquals(1, acceptBodies().size)
         assertTrue(vm.state is InviteState.SetUp)
+    }
+
+    // ---- S-7: one name trim on server, web and Android (A-145) ----
+
+    @Test
+    fun `TP-7_39 (d) set-up name U+3000 'Mona' U+FEFF then submit - the accept's displayName is Mona`() = runTest {
+        val vm = viewModel()
+        toSetUp(vm)
+        vm.name = "　Mona﻿"
+        vm.password = "violet staircase umbrella"
+        var called = false
+
+        vm.submit { called = true }
+        await("onDone") { called }
+
+        assertNull(vm.nameError)
+        assertEquals("Mona", acceptBodies().single().getValue("displayName").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `TP-7_39x set-up name 'Mona U+001F' - nameError profile_name_invalid_characters, no request`() = runTest {
+        val vm = viewModel()
+        toSetUp(vm)
+        vm.name = "Mona\u001F"
+        vm.password = "violet staircase umbrella"
+
+        vm.submit { }
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(R.string.profile_name_invalid_characters, vm.nameError)
+        assertTrue(acceptBodies().isEmpty())
     }
 
     // ---- Review B-7 (A-37, A-41, A-45), changed in S-3 (A-69) ----

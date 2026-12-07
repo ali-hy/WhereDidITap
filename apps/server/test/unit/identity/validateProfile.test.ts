@@ -1,4 +1,4 @@
-// F-90 validateProfile (identity LLD §4.8, §6). TP-1.13, TP-1.50 (A-53), plus extra cases TP-1.13x. The handle
+// F-90 validateProfile (identity LLD §4.8, §6). TP-1.13, TP-1.50 (A-53), TP-7.40 (A-145), plus extra cases TP-1.13x. The handle
 // throws: none of these inputs has a baseCurrency, the only field read from the database.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { describe, expect, it } from "vitest";
@@ -104,5 +104,34 @@ describe("TP-1.50: validateProfile with the UTC zone (A-53)", () => {
 
     expect(r.issues).toEqual([]);
     expect(r.value.timeZone).toBe(canonical);
+  });
+});
+
+describe("TP-7.40: validateProfile's name trim is String.prototype.trim (A-145)", () => {
+  it("TP-7.40: a name ending in U+001F → invalid_format (the trim keeps it)", async () => {
+    const r = await validateProfile(depsIn("test"), noDatabase, { displayName: "Mona\u001F" });
+
+    expect(r.issues).toEqual([
+      { path: ["displayName"], code: "invalid_format", message: "Invalid format" },
+    ]);
+    expect(r.value.displayName).toBeUndefined();
+  });
+
+  it("TP-7.40: a leading U+FEFF and a trailing U+00A0 → no issue, the value Mona", async () => {
+    const r = await validateProfile(depsIn("test"), noDatabase, {
+      displayName: "﻿Mona ",
+    });
+
+    expect(r.issues).toEqual([]);
+    expect(r.value.displayName).toBe("Mona");
+  });
+
+  it("TP-7.40: 80 × a and a trailing U+3000 → no issue, the value 80 × a", async () => {
+    const r = await validateProfile(depsIn("test"), noDatabase, {
+      displayName: `${"a".repeat(80)}　`,
+    });
+
+    expect(r.issues).toEqual([]);
+    expect(r.value.displayName).toBe("a".repeat(80));
   });
 });

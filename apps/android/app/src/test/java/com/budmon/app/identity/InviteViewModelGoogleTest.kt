@@ -2,6 +2,7 @@
 // continueWithGoogle, the Google set-up mode (googleEmail, the ticket in memory), submit through
 // acceptInvitationWithGoogle, SIGNUP_TICKET_INVALID and backToJoin. TP-6.41's Invite rows, plus TP-6.41x.
 // TP-6.55 (a) to (c) and (e) (A-132): GOOGLE_ACCOUNT_IN_USE's own invitation text.
+// TP-7.39x (A-145): the Google submit, prefill and blank check use trimDisplayName.
 // acceptInvitationWithGoogle's body is AuthRepositoryGoogleTest.
 // Setup: a MockK AuthRepository (preview, options, Google calls), the real OutboxOwnerGuard over a MockK
 // OutboxDao (empty) and relaxed MockK TokenStore and OutboxRepository, a FakeGoogleClient;
@@ -238,6 +239,56 @@ class InviteViewModelGoogleTest {
 
         assertEquals("", vm.name)
         assertEquals(GOOGLE_EMAIL, vm.googleEmail)
+    }
+
+    // ---- TP-7.39x: the name trim in Google set-up (A-145) ----
+
+    @Test
+    fun `TP-7_39x Google-mode submit with name U+3000 'Mona' U+FEFF - acceptInvitationWithGoogle gets Mona`() = runTest {
+        val vm = googleSetUp()
+        vm.name = "　Mona﻿"
+
+        vm.submit { }
+        advanceUntilIdle()
+
+        assertNull(vm.nameError)
+        coVerify(exactly = 1) {
+            repository.acceptInvitationWithGoogle(token, preview.email, "Mona", any(), any(), any(), TICKET)
+        }
+    }
+
+    @Test
+    fun `TP-7_39x a suggested name with U+00A0 and U+FEFF at the ends - prefilled trimmed`() = runTest {
+        coEvery { repository.googleAndroid(any(), any()) } returns
+            GoogleSignInOutcome.SignUp(TICKET, GOOGLE_EMAIL, " Mona G.﻿")
+        val vm = joined()
+
+        vm.continueWithGoogle(activity)
+        advanceUntilIdle()
+
+        assertEquals("Mona G.", vm.name)
+    }
+
+    @Test
+    fun `TP-7_39x a typed name of U+FEFF U+3000 is blank - the suggested name replaces it`() = runTest {
+        val vm = joined()
+        vm.name = "﻿　"
+
+        vm.continueWithGoogle(activity)
+        advanceUntilIdle()
+
+        assertEquals("Mona G.", vm.name)
+    }
+
+    @Test
+    fun `TP-7_39x a typed name of U+001F isn't blank - kept, not prefilled`() = runTest {
+        val vm = joined()
+        vm.name = "\u001F"
+
+        vm.continueWithGoogle(activity)
+        advanceUntilIdle()
+
+        assertEquals("\u001F", vm.name)
     }
 
     @Test

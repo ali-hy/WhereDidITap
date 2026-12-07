@@ -3,6 +3,7 @@
 // - TP-7.33's ProfileViewModel part: a saved theme reaches F-207 and ThemeSettingStore.
 // - TP-7.35's ProfileViewModel part (A-51): a name with a control character, client and server.
 // - displayNameError's order and bounds (TP-7.35x).
+// - TP-7.39 (a) to (c), plus TP-7.39x (A-145): trimDisplayName is F-90's name trim, not Kotlin's trim().
 // Setup per TP-7.31: Robolectric; a MockK AuthRepository (signUpOptions → OPTIONS; updateProfile →
 // ME with the patch applied); a recording onMeUpdated; Dispatchers.setMain(StandardTestDispatcher).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
@@ -697,6 +698,83 @@ class ProfileViewModelTest {
     @Test
     fun `TP-7_35x displayNameError - a long name with a control character is hidden characters (checked before length)`() {
         assertEquals(R.string.profile_name_invalid_characters, displayNameError("a".repeat(90) + "\u0007" + "b"))
+    }
+
+    // ==== TP-7.39: one name trim on server, web and Android (A-145) ====
+
+    @Test
+    fun `TP-7_39 (a) trimDisplayName - keeps U+001C to U+001F and U+0085, removes U+FEFF, U+00A0, U+3000, U+2028, U+202F and ASCII space controls`() {
+        val cases = listOf(
+            "Mona\u001F" to "Mona\u001F",
+            "\u001CMona" to "\u001CMona",
+            "﻿ Mona　\t\n" to "Mona",
+            "Mona\u0085" to "Mona\u0085",
+            "  " to "",
+        )
+        for ((input, expected) in cases) {
+            assertEquals(input.codePoints().toArray().joinToString { "U+%04X".format(it) }, expected, trimDisplayName(input))
+        }
+    }
+
+    @Test
+    fun `TP-7_39 (b) displayNameError - 'Mona U+001F' hidden characters, 80 a then U+FEFF passes, U+FEFF U+2003 required`() {
+        assertEquals(R.string.profile_name_invalid_characters, displayNameError("Mona\u001F"))
+        assertNull(displayNameError("a".repeat(80) + "﻿"))
+        assertEquals(R.string.profile_name_required, displayNameError("﻿ "))
+    }
+
+    @Test
+    fun `TP-7_39 (c) name 'Mona U+001F' - nameError hidden characters, no call, then U+FEFF 'Mona Adel' U+00A0 - no changes, no call`() = runTest {
+        val vm = started(ME.copy(displayName = "Mona Adel"))
+        vm.name = "Mona\u001F"
+
+        save(vm)
+
+        assertEquals(R.string.profile_name_invalid_characters, vm.nameError)
+        noCall()
+
+        vm.name = "﻿Mona Adel "
+        save(vm)
+
+        assertFalse(vm.hasChanges)
+        noCall()
+    }
+
+    /** F-90's name trim (A-145): the code points String.prototype.trim removes. */
+    private val nameTrim: List<Int> =
+        (0x09..0x0D) + 0x20 + 0xA0 + 0x1680 + (0x2000..0x200A) + listOf(0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF)
+
+    @Test
+    fun `TP-7_39x trimDisplayName removes each of the name trim's code points from both ends`() {
+        for (cp in nameTrim) {
+            val c = String(Character.toChars(cp))
+            assertEquals("U+%04X".format(cp), "Mona", trimDisplayName("$c${c}Mona$c"))
+        }
+    }
+
+    @Test
+    fun `TP-7_39x trimDisplayName keeps other code points at the ends and every code point inside`() {
+        for (cp in listOf(0x1C, 0x1D, 0x1E, 0x1F, 0x85, 0x180E, 0x200B)) {
+            val c = String(Character.toChars(cp))
+            assertEquals("U+%04X".format(cp), "${c}Mona$c", trimDisplayName("${c}Mona$c"))
+        }
+        assertEquals("Mona ﻿Adel", trimDisplayName(" Mona ﻿Adel　"))
+    }
+
+    @Test
+    fun `TP-7_39x displayNameError - a leading U+001C is hidden characters, not trimmed away`() {
+        assertEquals(R.string.profile_name_invalid_characters, displayNameError("\u001CMona"))
+    }
+
+    @Test
+    fun `TP-7_39x a changed name with U+FEFF and U+00A0 at the ends - the patch carries the name trimmed`() = runTest {
+        val vm = started()
+        vm.name = "﻿Mona Two "
+
+        save(vm)
+
+        assertNull(vm.nameError)
+        assertEquals(listOf(ProfilePatch(displayName = "Mona Two")), patches)
     }
 
     // ==== TP-7.33: the saved theme reaches F-207 and the store (A-24, A-138) ====
