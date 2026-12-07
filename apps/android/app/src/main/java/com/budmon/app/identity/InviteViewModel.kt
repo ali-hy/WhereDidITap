@@ -55,7 +55,6 @@ sealed interface InviteState {
 
 private const val MIN_PASSWORD = 12
 private const val MAX_PASSWORD = 128
-private const val MAX_NAME = 80
 
 /** A field's error as a string resource, or null. */
 typealias FieldError = Int?
@@ -203,7 +202,7 @@ constructor(
                 val options = repository.signUpOptions()
                 if (currency == null) currency = defaultCurrency(options.currencies)
                 if (language == null) language = defaultLanguage(options.locales)
-                if (name.isBlank()) name = outcome.suggestedName.orEmpty().trim()
+                if (trimDisplayName(name).isEmpty()) name = trimDisplayName(outcome.suggestedName.orEmpty())
                 ticket = outcome.ticket
                 googleEmail = outcome.googleEmail
                 state = InviteState.SetUp(p, options)
@@ -279,13 +278,7 @@ constructor(
 
     private fun validate(): Boolean {
         val googleMode = ticket != null
-        val nameLength = name.trim().codePointCount(0, name.trim().length)
-        nameError =
-            when {
-                nameLength == 0 -> R.string.profile_name_required
-                nameLength > MAX_NAME -> R.string.profile_name_too_long
-                else -> null
-            }
+        nameError = displayNameError(name)
         val passwordLength = password.codePointCount(0, password.length)
         passwordError =
             when {
@@ -313,7 +306,7 @@ constructor(
                         repository.acceptInvitationWithGoogle(
                             token = current,
                             email = preview?.email.orEmpty(),
-                            displayName = name.trim(),
+                            displayName = trimDisplayName(name),
                             locale = language ?: "en",
                             timeZone = timeZone ?: ZoneId.systemDefault().id,
                             baseCurrency = currency ?: "USD",
@@ -323,7 +316,7 @@ constructor(
                         repository.acceptInvitation(
                             token = current,
                             email = preview?.email.orEmpty(),
-                            displayName = name.trim(),
+                            displayName = trimDisplayName(name),
                             locale = language ?: "en",
                             timeZone = timeZone ?: ZoneId.systemDefault().id,
                             baseCurrency = currency ?: "USD",
@@ -442,6 +435,7 @@ constructor(
                                     when (code) {
                                         "too_big" -> R.string.profile_name_too_long
                                         "too_small" -> R.string.profile_name_required
+                                        "invalid_format" -> R.string.profile_name_invalid_characters
                                         else -> R.string.error_validation_form
                                     }
 

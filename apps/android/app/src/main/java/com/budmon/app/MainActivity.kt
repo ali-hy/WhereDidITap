@@ -37,6 +37,7 @@ import com.budmon.app.core.update.UpdateState
 import com.budmon.app.identity.ConfirmationCoordinator
 import com.budmon.app.identity.ForgotPasswordViewModel
 import com.budmon.app.identity.InviteViewModel
+import com.budmon.app.identity.ProfileViewModel
 import com.budmon.app.identity.RecoveryCodesNotice
 import com.budmon.app.identity.google.GoogleLinkedNotice
 import com.budmon.app.identity.SecurityViewModel
@@ -52,6 +53,7 @@ import com.budmon.app.identity.ui.ForgotPasswordRoute
 import com.budmon.app.identity.ui.HomeRoute
 import com.budmon.app.identity.ui.InvitationLinkRoute
 import com.budmon.app.identity.ui.InviteFlowRoute
+import com.budmon.app.identity.ui.ProfileRoute
 import com.budmon.app.identity.ui.SessionLoadingScreen
 import com.budmon.app.identity.ui.SecurityRoute
 import com.budmon.app.identity.ui.SessionNotLoaded
@@ -157,6 +159,7 @@ class MainActivity : ComponentActivity() {
                                                                 viewModel = hiltViewModel<SignOutViewModel>(),
                                                                 onSignedOut = sessionModel::onSignedOut,
                                                                 onSecurity = { nav.navigate(ROUTE_SECURITY) },
+                                                                onProfile = { nav.navigate(ROUTE_PROFILE) },
                                                                 recoveryLeft = recoveryLeft,
                                                                 onRecoveryNoticeDone = recoveryNotice::consume,
                                                                 onCreateCodes = { nav.navigate("$ROUTE_SECURITY?newCodes=true") },
@@ -172,6 +175,19 @@ class MainActivity : ComponentActivity() {
                                                                 sessionModel::retry,
                                                             )
                                                         }
+                                                    }
+                                                }
+                                                composable(ROUTE_PROFILE) {
+                                                    val me = current.me
+                                                    if (me != null) {
+                                                        ProfileRoute(
+                                                            me = me,
+                                                            viewModel = hiltViewModel<ProfileViewModel>(),
+                                                            onMeUpdated = sessionModel::onMeUpdated,
+                                                        )
+                                                    } else {
+                                                        val retrying by sessionModel.probing.collectAsStateWithLifecycle()
+                                                        SessionNotLoaded(status.isOnline, current.lastError, retrying, sessionModel::retry)
                                                     }
                                                 }
                                                 composable(
@@ -335,6 +351,7 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_HOME = "home"
         const val ROUTE_TWO_STEP = "two_step"
         const val ROUTE_FORGOT_PASSWORD = "forgot_password"
+        const val ROUTE_PROFILE = "settings/profile"
         const val ROUTE_SECURITY = "settings/security"
         const val ROUTE_SECURITY_PATTERN = "settings/security?newCodes={newCodes}"
         const val ROUTE_TWO_STEP_SETUP = "settings/two_step"

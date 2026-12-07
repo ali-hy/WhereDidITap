@@ -170,6 +170,20 @@
     <string name="profile_name_too_long">Use at most 80 characters.</string>
     <string name="profile_currency_required">Choose a base currency.</string>
     <string name="profile_time_zone_required">Choose a time zone.</string>
+    <string name="settings_profile">Profile &amp; preferences</string>
+    <string name="menu_profile">Profile &amp; preferences</string>
+    <string name="profile_save">Save changes</string>
+    <string name="profile_saved">Saved.</string>
+    <string name="profile_email_note">Contact the administrator to change your email.</string>
+    <string name="profile_currency_confirm">Change base currency to %1$s? Totals and budgets will be shown in %1$s. Your accounts keep their own currencies.</string>
+    <string name="profile_currency_change">Change currency</string>
+    <string name="profile_time_zone_hint">Dates of existing transactions won\'t change. \'Today\' will follow %1$s.</string>
+    <string name="profile_theme_label">Appearance</string>
+    <string name="profile_theme_system">System</string>
+    <string name="profile_theme_light">Light</string>
+    <string name="profile_theme_dark">Dark</string>
+    <string name="profile_theme_hint">System follows your device\'s setting.</string>
+    <string name="profile_name_invalid_characters">Remove the hidden characters from your name.</string>
     <string name="home_welcome">Welcome, %1$s.</string>
     <string name="home_first_run">Add your first account to start.</string>
     <!-- Identity S-4 (§8.1, §8.2) -->

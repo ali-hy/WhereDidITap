@@ -561,7 +561,7 @@ fun InviteFlowRoute(
 /** A read-only field that opens a searchable bottom sheet of [options] (value to label). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickerField(
+internal fun PickerField(
     label: String,
     hint: String?,
     options: List<Pair<String, String>>,
@@ -633,6 +633,7 @@ fun HomeFirstRunScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     onSecurity: () -> Unit = {},
+    onProfile: () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         var menuOpen by remember { mutableStateOf(false) }
@@ -642,6 +643,13 @@ fun HomeFirstRunScreen(
                 Text(initialsOf(me.displayName), style = MaterialTheme.typography.labelLarge)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_profile)) },
+                    onClick = {
+                        menuOpen = false
+                        onProfile()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.menu_security)) },
                     onClick = {
@@ -749,6 +757,7 @@ fun HomeRoute(
     viewModel: SignOutViewModel,
     onSignedOut: () -> Unit,
     onSecurity: () -> Unit = {},
+    onProfile: () -> Unit = {},
     recoveryLeft: Int? = null,
     onRecoveryNoticeDone: () -> Unit = {},
     onCreateCodes: () -> Unit = {},
@@ -757,7 +766,7 @@ fun HomeRoute(
 ) {
     // The snackbar overlays the home at its bottom; a sibling of the full-height screen would get no room.
     Box(Modifier.fillMaxSize()) {
-        HomeFirstRunScreen(me, onSignOut = { viewModel.requestSignOut(onSignedOut) }, onSecurity = onSecurity)
+        HomeFirstRunScreen(me, onSignOut = { viewModel.requestSignOut(onSignedOut) }, onSecurity = onSecurity, onProfile = onProfile)
         RecoveryLeftNotice(recoveryLeft, Modifier.align(Alignment.BottomCenter), onRecoveryNoticeDone, onCreateCodes)
         GoogleLinkedSnackbar(googleLinked && recoveryLeft == null, Modifier.align(Alignment.BottomCenter), onGoogleLinkedNoticeDone)
     }

@@ -11,6 +11,7 @@ import com.budmon.app.identity.net.ExplicitAuth
 import com.budmon.app.identity.net.RefreshFailedException
 import com.budmon.app.identity.store.StoredSession
 import com.budmon.app.identity.store.TokenStore
+import com.budmon.app.ui.theme.ThemeSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -58,6 +59,16 @@ data class Me(
     val passwordUpdatedAt: Instant? = null,
     val confirmedUntil: Instant? = null,
     val googleEmail: String? = null,
+    val theme: ThemeSetting = ThemeSetting.SYSTEM,
+)
+
+/** The fields me.updateProfile changes; a null field is left out of the request. */
+data class ProfilePatch(
+    val displayName: String? = null,
+    val locale: String? = null,
+    val timeZone: String? = null,
+    val baseCurrency: String? = null,
+    val theme: ThemeSetting? = null,
 )
 
 /** What the two-step screen needs from the first factor; [password] lets it offer to save it. */
@@ -209,7 +220,24 @@ constructor(
     suspend fun getMe(accessToken: String? = null): Me {
         val request = Request.Builder().url(url("me")).get()
         if (accessToken != null) request.header("Authorization", "Bearer $accessToken").tag(ExplicitAuth::class.java, ExplicitAuth)
-        val o = call(request.build())
+        return call(request.build()).toMe()
+    }
+
+    /** Saves the non-null fields of [patch]; returns the stored user. */
+    suspend fun updateProfile(patch: ProfilePatch): Me {
+        val body =
+            buildJsonObject {
+                patch.displayName?.let { put("displayName", it) }
+                patch.locale?.let { put("locale", it) }
+                patch.timeZone?.let { put("timeZone", it) }
+                patch.baseCurrency?.let { put("baseCurrency", it) }
+                patch.theme?.let { put("theme", it.wire) }
+            }
+        return call(post("me/profile", body)).toMe()
+    }
+
+    private fun JsonObject.toMe(): Me {
+        val o = this
         val twoStep = o["twoStep"] as? JsonObject
         return Me(
             id = o.str("id"),
@@ -227,6 +255,7 @@ constructor(
             passwordUpdatedAt = o.strOrNull("passwordUpdatedAt")?.let(::parseInstant),
             confirmedUntil = o.strOrNull("confirmedUntil")?.let(::parseInstant),
             googleEmail = (o["google"] as? JsonObject)?.strOrNull("email"),
+            theme = ThemeSetting.fromWire(o.strOrNull("theme")),
         )
     }
 

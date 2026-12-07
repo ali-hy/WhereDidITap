@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.budmon.app.core.network.ApiError
 import com.budmon.app.core.network.ConnectivityMonitor
 import com.budmon.app.identity.store.TokenStore
+import com.budmon.app.ui.theme.ThemeSettingStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -36,6 +37,7 @@ internal constructor(
     private val connectivity: ConnectivityMonitor,
     private val clock: Clock,
     private val sessionEvents: SessionEvents,
+    private val themeSettings: ThemeSettingStore,
     scopeOverride: CoroutineScope?,
 ) : ViewModel() {
     @Inject
@@ -45,7 +47,8 @@ internal constructor(
         connectivity: ConnectivityMonitor,
         clock: Clock,
         sessionEvents: SessionEvents,
-    ) : this(repository, tokenStore, connectivity, clock, sessionEvents, null)
+        themeSettings: ThemeSettingStore,
+    ) : this(repository, tokenStore, connectivity, clock, sessionEvents, themeSettings, null)
 
     private val scope: CoroutineScope = scopeOverride ?: viewModelScope
     private val mutableState = MutableStateFlow<SessionUiState>(SessionUiState.Loading)
@@ -63,6 +66,13 @@ internal constructor(
 
     init {
         scope.launch { start() }
+        // The account's appearance is written on every SignedIn(me); sign-out leaves it.
+        scope.launch {
+            mutableState.collect { ui ->
+                val me = (ui as? SessionUiState.SignedIn)?.me
+                if (me != null) themeSettings.set(me.theme)
+            }
+        }
         scope.launch {
             sessionEvents.events.collect { event ->
                 if (event == SessionEvent.Ended) end(SignedOutReason.Ended)
