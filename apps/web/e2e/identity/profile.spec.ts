@@ -1,5 +1,6 @@
 // S-7 profile and preferences in the browser (identity LLD §8.1, F-152, F-159, F-162, F-163, A-24,
-// A-51, A-140 to A-143; HLD J-9). TP-7.30, TP-7.32, TP-7.34, TP-7.38, plus extra cases ending in "x".
+// A-51, A-140 to A-143, A-146, A-147, A-149, A-151, A-153; HLD J-9). TP-7.30, TP-7.32, TP-7.34,
+// TP-7.38, TP-7.42 to TP-7.44, plus extra cases ending in "x".
 // - Each test signs its own user up through the UI (a cookie session), then opens
 //   /settings/profile.
 // - Fields are found by their exact labels (A-140: set-up's texts); the currency dialog by A-141's
@@ -29,8 +30,14 @@ import {
 /** §8.1 `profile.saved`. */
 const SAVED = "Saved.";
 const INVALID_CHARACTERS = "Remove the hidden characters from your name.";
-/** §8.1 `validation.invalid`: the field text for identity's own issue codes (P-F-213). */
-const INVALID_VALUE = "Enter a valid value.";
+/** §8.1 `profile.currency.required`, also for the server's `unknown_currency` (A-153). */
+const CURRENCY_REQUIRED = "Choose a base currency.";
+/** §8.1 `profile.timeZone.required`, also for the server's `invalid_time_zone` (A-153). */
+const TIME_ZONE_REQUIRED = "Choose a time zone.";
+/** §8.1 `profile.name.tooLong`. */
+const NAME_TOO_LONG = "Use at most 80 characters.";
+/** F-174's mutation text for `VALIDATION_FAILED` (`error.validation.form`). */
+const DETAILS_NEED_FIXING = "Some details need fixing.";
 /** F-203 `error.unavailable` (503 or no connection), with `{appName}` = wDit. */
 const UNAVAILABLE = "wDit is temporarily unavailable. Try again in a few minutes.";
 const OPTIONS_PATH = "/api/v1/auth/sign-up-options";
@@ -520,7 +527,7 @@ async function otherZone(page: Page): Promise<string> {
 }
 
 test.describe("TP-7.30x: the profile page's server errors, load failure and refresh (F-163, P-F-213, P-A-399, F-203)", () => {
-  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED baseCurrency unknown_currency → 'Enter a valid value.' under Base currency, aria-invalid, focus on it, no summary, the code kept", async ({
+  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED baseCurrency unknown_currency → 'Choose a base currency.' under Base currency (A-153), aria-invalid, focus on it, no summary, the code kept", async ({
     page,
     request,
   }) => {
@@ -540,13 +547,13 @@ test.describe("TP-7.30x: the profile page's server errors, load failure and refr
     expect((await answered).status()).toBe(400);
 
     await expect(dialog).toBeHidden();
-    await expectFieldError(page, currencyField(page), INVALID_VALUE);
+    await expectFieldError(page, currencyField(page), CURRENCY_REQUIRED);
     await expect(formSummary(page)).toHaveCount(0);
     await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
     await expect(toastWith(page, looseText(SAVED))).toHaveCount(0);
   });
 
-  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED timeZone invalid_time_zone → 'Enter a valid value.' under Time zone, aria-invalid, focus on it, no summary, the zone kept", async ({
+  test("TP-7.30x: me.updateProfile answering 400 VALIDATION_FAILED timeZone invalid_time_zone → 'Choose a time zone.' under Time zone (A-153), aria-invalid, focus on it, no summary, the zone kept", async ({
     page,
     request,
   }) => {
@@ -563,7 +570,7 @@ test.describe("TP-7.30x: the profile page's server errors, load failure and refr
     await saveButton(page).click();
     expect((await answered).status()).toBe(400);
 
-    await expectFieldError(page, zoneField(page), INVALID_VALUE);
+    await expectFieldError(page, zoneField(page), TIME_ZONE_REQUIRED);
     await expect(formSummary(page)).toHaveCount(0);
     await expect(zoneField(page)).toHaveValue(new RegExp(`^${target}\\b`));
     await expect(toastWith(page, looseText(SAVED))).toHaveCount(0);
@@ -845,5 +852,433 @@ test.describe("TP-7.38: the profile page's texts, way in, zone hint, dialog and 
     const options = await openList(page, "Language");
 
     expect((await options.allTextContents()).map((t) => t.trim())).toEqual([xa, mine]);
+  });
+
+  test("TP-7.38 (g): a stored zone the browser's Intl doesn't list (Etc/GMT-4) and a base currency missing from sign-up options are each shown as the field's value and listed once, last (A-151)", async ({
+    page,
+    request,
+  }) => {
+    const { email } = await signedInUser(page, request, "Own Values Person");
+    const tokens = await signInByApi(request, email, E2E_PASSWORD);
+    const set = await request.post(PROFILE_PATH, {
+      headers: { ...WEB_CLIENT, Authorization: `Bearer ${tokens.accessToken}` },
+      data: { timeZone: "Etc/GMT-4" },
+    });
+    expect(set.status(), await set.text()).toBe(200);
+    const stored = (await set.json()) as { timeZone: string; baseCurrency: string };
+    const zone = stored.timeZone;
+    const own = stored.baseCurrency;
+    // Precondition: the test browser's Intl doesn't list the stored zone.
+    expect(await page.evaluate((z) => Intl.supportedValuesOf("timeZone").includes(z), zone)).toBe(
+      false,
+    );
+    let removed = 0;
+    await page.route(`**${OPTIONS_PATH}`, async (route) => {
+      const answer = await route.fetch();
+      const body = (await answer.json()) as { currencies: { code: string }[] };
+      const currencies = body.currencies.filter((c) => c.code !== own);
+      removed = body.currencies.length - currencies.length;
+      await route.fulfill({ response: answer, json: { ...body, currencies } });
+    });
+
+    await openProfile(page);
+    // Precondition: the stubbed options left out exactly the user's currency.
+    expect(removed).toBe(1);
+
+    const currencyLabel = await page.evaluate(
+      (code) =>
+        `${code} – ${new Intl.DisplayNames([document.documentElement.lang], { type: "currency" }).of(code) ?? code}`,
+      own,
+    );
+    await expect(zoneField(page)).toHaveValue(zone);
+    const zones = (await (await openList(page, "Time zone")).allTextContents()).map((t) =>
+      t.trim(),
+    );
+    expect(zones.at(-1)).toBe(zone);
+    expect(zones.filter((t) => t === zone)).toHaveLength(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+
+    await expect(currencyField(page)).toHaveValue(currencyLabel);
+    const currencies = (await (await openList(page, "Base currency")).allTextContents()).map((t) =>
+      t.trim(),
+    );
+    expect(currencies.at(-1)).toBe(currencyLabel);
+    expect(currencies.filter((t) => t === currencyLabel)).toHaveLength(1);
+  });
+});
+
+// ---- A-146, A-147, A-149: applying a save, focus after it, and mixed server issues ----
+
+/** `text` in English (with ar-XB's marks) or in en-XA's accented form, for after a switch to en-XA. */
+function enOrXa(text: string): RegExp {
+  return new RegExp(`${catalogText(text).source}|${looseText(toAccented(text)).source}`);
+}
+
+/** F-203's `error.unavailable` in English (ar-XB marks allowed) or en-XA (`{appName}` kept as is). */
+const UNAVAILABLE_ANY = new RegExp(
+  `${looseText(UNAVAILABLE).source}|${
+    looseText(
+      toAccented("{appName} is temporarily unavailable. Try again in a few minutes.").replace(
+        "{appName}",
+        "wDit",
+      ),
+    ).source
+  }`,
+);
+
+/** The tag name of the focused element (`BODY` when focus was dropped). */
+const activeTag = (page: Page): Promise<string | null> =>
+  page.evaluate(() => document.activeElement?.tagName ?? null);
+
+/** Focus is somewhere other than `<body>`. */
+async function expectFocusKept(page: Page): Promise<void> {
+  expect(await activeTag(page)).not.toBe("BODY");
+}
+
+/** A `400 VALIDATION_FAILED` envelope with one issue per [field, code] (P-§5.1). */
+const validationFailedWith = (issues: readonly (readonly [string, string])[]) => ({
+  status: 400,
+  contentType: "application/json",
+  body: JSON.stringify({
+    defined: true,
+    code: "VALIDATION_FAILED",
+    status: 400,
+    message: "Validation failed",
+    data: { issues: issues.map(([field, code]) => ({ path: [field], code, message: code })) },
+  }),
+});
+
+/** Another base currency than the one the field shows. */
+async function otherCurrency(page: Page): Promise<string> {
+  return (await currencyField(page).inputValue()).startsWith("EUR") ? "GBP" : "EUR";
+}
+
+const heading = (page: Page): Locator => main(page).locator("h1");
+
+test.describe("TP-7.42: a save applies me.updateProfile's answer without re-reading me (F-163, F-152 replaceMe, A-146)", () => {
+  test.use({ colorScheme: "light" });
+
+  test("TP-7.42: with every GET /api/v1/me answering 503 - (a) Dark and en-XA saved → one POST, no GET, 'Saved.', dark and lang en-XA without a reload, no unavailable screen, the last email untouched; (b) a zone saved while sign-up options are held → Save changes not busy and disabled within 1 s, still no GET", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Answer Person");
+    await openProfile(page);
+    await page.evaluate(() => {
+      localStorage.setItem("budmon.lastEmail", "sentinel@example.invalid");
+    });
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-mode", "light");
+    let meGets = 0;
+    await page.route(
+      (url) => url.pathname === "/api/v1/me",
+      async (route) => {
+        if (route.request().method() === "GET") {
+          meGets += 1;
+          await route.fulfill({
+            status: 503,
+            contentType: "text/plain",
+            body: "Service Unavailable",
+          });
+        } else {
+          await route.continue();
+        }
+      },
+    );
+    const posts = recordProfilePosts(page);
+    const xaLabel = await page.evaluate(
+      () =>
+        new Intl.DisplayNames([document.documentElement.lang], { type: "language" }).of("en-XA") ??
+        "en-XA",
+    );
+    await markPage(page);
+
+    // (a) Appearance and language.
+    await appearance(page).getByText(catalogText("Dark")).click();
+    await pick(languageField(page), xaLabel);
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await saveButton(page).click();
+    expect((await saved).status()).toBe(200);
+
+    await expect(toastWith(page, enOrXa(SAVED)).first()).toBeVisible();
+    await expect(html).toHaveAttribute("data-mode", "dark");
+    await expect(html).toHaveAttribute("lang", "en-XA");
+    await expectNotReloaded(page);
+    await expect(main(page).getByRole("textbox", { name: enOrXa("Your name") })).toBeVisible();
+    await expect(page.getByText(UNAVAILABLE_ANY)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("budmon.lastEmail"))).toBe(
+      "sentinel@example.invalid",
+    );
+    expect(posts.bodies).toHaveLength(1);
+    expect(meGets).toBe(0);
+
+    // (b) A zone change while the refreshed sign-up options are held for 3 s.
+    let optionsAnswered = false;
+    await page.route(`**${OPTIONS_PATH}`, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      optionsAnswered = true;
+      await route.continue();
+    });
+    const zone = main(page).getByRole("combobox", { name: enOrXa("Time zone") });
+    const shown = (await zone.inputValue()).replace(/[\u200f\u2066-\u2069]/g, "").split(" ")[0];
+    const target = shown === "Africa/Cairo" ? "Asia/Tokyo" : "Africa/Cairo";
+    await pick(zone, target);
+    const save = main(page).getByRole("button", { name: enOrXa("Save changes") });
+    const zoneSaved = page.waitForResponse(isPost(PROFILE_PATH));
+    await save.click();
+    expect((await zoneSaved).status()).toBe(200);
+
+    await expect(save).not.toHaveAttribute("aria-busy", { timeout: 1000 });
+    await expect(save).toBeDisabled({ timeout: 1000 });
+    expect(optionsAnswered).toBe(false);
+    expect(posts.bodies).toHaveLength(2);
+    expect(meGets).toBe(0);
+  });
+});
+
+test.describe("TP-7.43: focus after a save and after the currency dialog (F-163, A-147)", () => {
+  test("TP-7.43 (a): change the name, click Save changes → once 'Saved.' shows, focus on the page's h1", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Click");
+    await openProfile(page);
+    await nameField(page).fill("Focus Click Renamed");
+
+    await saveButton(page).click();
+
+    await expectSuccessToast(page, SAVED);
+    await expect(heading(page)).toBeFocused();
+    await expectFocusKept(page);
+  });
+
+  test("TP-7.43 (b): Dark chosen with the keyboard, Tab to Save changes, Enter → once 'Saved.' shows, focus on the h1", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Keys");
+    await openProfile(page);
+    const checked = appearance(page).getByRole("radio", { checked: true });
+    await checked.focus();
+    const dark = appearance(page).getByRole("radio", { name: catalogText("Dark") });
+    // System, Light, Dark: at most two steps from the checked radio.
+    for (let step = 0; step < 2 && !(await dark.isChecked()); step += 1) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await expect(dark).toBeChecked();
+    await page.keyboard.press("Tab");
+    await expect(saveButton(page)).toBeFocused();
+
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await page.keyboard.press("Enter");
+    expect((await saved).status()).toBe(200);
+
+    await expectSuccessToast(page, SAVED);
+    await expect(heading(page)).toBeFocused();
+    await expectFocusKept(page);
+  });
+
+  test("TP-7.43 (c): another currency, Save changes, Enter on Change currency → focus on Save changes (aria-busy) while the request runs, then on the h1", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Currency");
+    await openProfile(page);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**${PROFILE_PATH}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await pick(currencyField(page), await otherCurrency(page));
+    await saveButton(page).click();
+    const dialog = currencyDialog(page);
+    await expect(dialog).toBeVisible();
+    const confirm = dialog.getByRole("button", { name: catalogText("Change currency") });
+
+    const requested = page.waitForRequest(
+      (r) => new URL(r.url()).pathname === PROFILE_PATH && r.method() === "POST",
+    );
+    await confirm.focus();
+    await page.keyboard.press("Enter");
+    await requested;
+
+    await expect(dialog).toBeHidden();
+    await expect(saveButton(page)).toBeFocused();
+    await expect(saveButton(page)).toHaveAttribute("aria-busy", "true");
+    await expectFocusKept(page);
+
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    release();
+    expect((await saved).status()).toBe(200);
+
+    await expectSuccessToast(page, SAVED);
+    await expect(heading(page)).toBeFocused();
+    await expectFocusKept(page);
+  });
+
+  test("TP-7.43 (d): change the name and press Enter in it → after 'Saved.', focus stays in Your name", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Enter");
+    await openProfile(page);
+    await nameField(page).fill("Focus Enter Renamed");
+
+    const saved = page.waitForResponse(isPost(PROFILE_PATH));
+    await nameField(page).press("Enter");
+    expect((await saved).status()).toBe(200);
+
+    await expectSuccessToast(page, SAVED);
+    await expect(nameField(page)).toBeFocused();
+    await expect(nameField(page)).toBeEnabled();
+  });
+
+  test("TP-7.43 (e): me.updateProfile aborted, the name changed → Save changes → focus on the summary, Save changes enabled, the name kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Abort");
+    await openProfile(page);
+    await page.route(`**${PROFILE_PATH}`, (route) => route.abort());
+    await nameField(page).fill("Focus Abort Renamed");
+
+    await saveButton(page).click();
+
+    await expect(formSummary(page)).toBeFocused();
+    await expect(saveButton(page)).toBeEnabled();
+    await expect(nameField(page)).toHaveValue("Focus Abort Renamed");
+    await expectFocusKept(page);
+  });
+
+  test("TP-7.43 (f): me.updateProfile aborted, through the currency dialog → focus on the summary, Save changes enabled, the values kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Focus Abort Dialog");
+    await openProfile(page);
+    await page.route(`**${PROFILE_PATH}`, (route) => route.abort());
+    const code = await otherCurrency(page);
+    await nameField(page).fill("Focus Abort Dialog Renamed");
+    await pick(currencyField(page), code);
+    await saveButton(page).click();
+    const dialog = currencyDialog(page);
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByRole("button", { name: catalogText("Change currency") }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(formSummary(page)).toBeFocused();
+    await expect(saveButton(page)).toBeEnabled();
+    await expect(nameField(page)).toHaveValue("Focus Abort Dialog Renamed");
+    await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
+    await expectFocusKept(page);
+  });
+});
+
+test.describe("TP-7.44: server issues on fields and off them (F-163, A-149, A-153)", () => {
+  /** Changes the name and the zone (and in `withCurrency` the currency, confirmed), then saves. */
+  async function saveAgainst(
+    page: Page,
+    issues: readonly (readonly [string, string])[],
+    withCurrency = false,
+  ): Promise<{ name: string; zone: string; code: string | null }> {
+    await openProfile(page);
+    const zone = await otherZone(page);
+    const code = withCurrency ? await otherCurrency(page) : null;
+    await page.route(`**${PROFILE_PATH}`, (route) => route.fulfill(validationFailedWith(issues)));
+    const name = "Issues Renamed";
+    await nameField(page).fill(name);
+    await pick(zoneField(page), zone);
+    if (code !== null) await pick(currencyField(page), code);
+    const answered = page.waitForResponse(isPost(PROFILE_PATH));
+    await saveButton(page).click();
+    if (code !== null) {
+      await currencyDialog(page)
+        .getByRole("button", { name: catalogText("Change currency") })
+        .click();
+    }
+    expect((await answered).status()).toBe(400);
+    return { name, zone, code };
+  }
+
+  async function expectValuesKept(
+    page: Page,
+    kept: { name: string; zone: string; code: string | null },
+  ): Promise<void> {
+    await expect(nameField(page)).toHaveValue(kept.name);
+    await expect(zoneField(page)).toHaveValue(new RegExp(`^${kept.zone}\\b`));
+    if (kept.code !== null) {
+      await expect(currencyField(page)).toHaveValue(new RegExp(`^${kept.code}\\b`));
+    }
+  }
+
+  /** The summary holds exactly one entry, `error.validation.form`, and has focus. */
+  async function expectOneEntrySummary(page: Page): Promise<void> {
+    const summary = formSummary(page);
+    await expect(summary).toHaveCount(1);
+    await expect(summary.getByRole("listitem")).toHaveCount(1);
+    await expect(summary.getByRole("listitem")).toHaveText(looseText(DETAILS_NEED_FIXING));
+    await expect(summary).toBeFocused();
+  }
+
+  test("TP-7.44 (a): displayName too_big and locale unsupported_locale → 'Use at most 80 characters.' on Your name (aria-invalid) and a summary with exactly 'Some details need fixing.', focused; the values kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Mixed Issues");
+
+    const kept = await saveAgainst(page, [
+      ["displayName", "too_big"],
+      ["locale", "unsupported_locale"],
+    ]);
+
+    await expect(main(page).getByText(looseText(NAME_TOO_LONG))).toBeVisible();
+    await expect(nameField(page)).toHaveAttribute("aria-invalid", "true");
+    await expect(nameField(page)).toHaveAccessibleDescription(looseAnywhere(NAME_TOO_LONG));
+    await expectOneEntrySummary(page);
+    await expectValuesKept(page, kept);
+  });
+
+  test("TP-7.44 (b): locale unsupported_locale only → no field error; the same one-entry summary, focused; the values kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Unmapped Issue");
+
+    const kept = await saveAgainst(page, [["locale", "unsupported_locale"]]);
+
+    await expectOneEntrySummary(page);
+    for (const field of [nameField(page), zoneField(page), currencyField(page)]) {
+      await expect(field).not.toHaveAttribute("aria-invalid", "true");
+    }
+    await expectValuesKept(page, kept);
+  });
+
+  test("TP-7.44 (c): baseCurrency unknown_currency and timeZone invalid_time_zone → 'Choose a base currency.' and 'Choose a time zone.' on their fields, no summary, focus on Base currency; the values kept", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Mapped Issues");
+
+    const kept = await saveAgainst(
+      page,
+      [
+        ["baseCurrency", "unknown_currency"],
+        ["timeZone", "invalid_time_zone"],
+      ],
+      true,
+    );
+
+    await expectFieldError(page, currencyField(page), CURRENCY_REQUIRED);
+    await expect(main(page).getByText(looseText(TIME_ZONE_REQUIRED))).toBeVisible();
+    await expect(zoneField(page)).toHaveAttribute("aria-invalid", "true");
+    await expect(zoneField(page)).toHaveAccessibleDescription(looseAnywhere(TIME_ZONE_REQUIRED));
+    await expect(nameField(page)).not.toHaveAttribute("aria-invalid", "true");
+    await expect(formSummary(page)).toHaveCount(0);
+    await expectValuesKept(page, kept);
   });
 });

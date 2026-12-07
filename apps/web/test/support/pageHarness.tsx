@@ -29,6 +29,7 @@ export function signedOutStore(): SessionStore {
     boot: vi.fn(() => Promise.resolve()),
     retry: vi.fn(() => Promise.resolve()),
     markSignedIn: vi.fn(() => Promise.resolve()),
+    replaceMe: vi.fn(),
     signOut: vi.fn(() => Promise.resolve()),
   } as unknown as SessionStore;
 }

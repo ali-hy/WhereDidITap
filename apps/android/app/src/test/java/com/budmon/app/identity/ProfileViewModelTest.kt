@@ -1,5 +1,5 @@
 // F-213 ProfileViewModel and displayNameError (identity LLD §8.2's S-7 block, A-137, A-138; HLD J-9).
-// - TP-7.31 rows (a) to (k), plus TP-7.31x.
+// - TP-7.31 rows (a) to (l), plus TP-7.31x.
 // - TP-7.33's ProfileViewModel part: a saved theme reaches F-207 and ThemeSettingStore.
 // - TP-7.35's ProfileViewModel part (A-51): a name with a control character, client and server.
 // - displayNameError's order and bounds (TP-7.35x).
@@ -62,13 +62,19 @@ private fun patched(me: Me, patch: ProfilePatch): Me = me.copy(
 )
 
 /** A `VALIDATION_FAILED` failure with one issue at [path] with [code]. */
-private fun validationFailed(path: List<String>, code: String): ApiException {
+private fun validationFailed(path: List<String>, code: String): ApiException =
+    validationFailed(path to code)
+
+/** A `VALIDATION_FAILED` failure with one issue per (path, code), in order. */
+private fun validationFailed(vararg issues: Pair<List<String>, String>): ApiException {
     val data: JsonObject = buildJsonObject {
         putJsonArray("issues") {
-            addJsonObject {
-                putJsonArray("path") { path.forEach { add(it) } }
-                put("code", code)
-                put("message", code)
+            issues.forEach { (path, code) ->
+                addJsonObject {
+                    putJsonArray("path") { path.forEach { add(it) } }
+                    put("code", code)
+                    put("message", code)
+                }
             }
         }
     }
@@ -494,6 +500,37 @@ class ProfileViewModelTest {
         assertNull(vm.nameError)
         assertNull(vm.currencyError)
         assertNull(vm.timeZoneError)
+        assertKept(vm)
+    }
+
+    @Test
+    fun `TP-7_31 (l) displayName too_big and locale unsupported_locale - nameError profile_name_too_long and formError the mutation text, fields kept (A-149)`() = runTest {
+        val failure = validationFailed(
+            listOf("displayName") to "too_big",
+            listOf("locale") to "unsupported_locale",
+        )
+        val vm = savedAgainst(failure)
+
+        assertEquals(R.string.profile_name_too_long, vm.nameError)
+        assertEquals(IdentityErrorMessages.forError(failure.error, Operation.Mutation), vm.formError)
+        assertNull(vm.currencyError)
+        assertNull(vm.timeZoneError)
+        assertKept(vm)
+    }
+
+    @Test
+    fun `TP-7_31x every issue mapped (baseCurrency and timeZone) - both field errors, no formError (A-149)`() = runTest {
+        val vm = savedAgainst(
+            validationFailed(
+                listOf("baseCurrency") to "unknown_currency",
+                listOf("timeZone") to "invalid_time_zone",
+            ),
+        )
+
+        assertEquals(R.string.profile_currency_required, vm.currencyError)
+        assertEquals(R.string.profile_time_zone_required, vm.timeZoneError)
+        assertNull(vm.nameError)
+        assertNull(vm.formError)
         assertKept(vm)
     }
 

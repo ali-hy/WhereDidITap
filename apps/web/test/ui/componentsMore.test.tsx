@@ -1,6 +1,6 @@
 // P-A-515 (b), (c): Skeleton, ComboboxField, RadioGroupField and SignedOutColumn (guide §5.2, §8.4,
-// §8.5, §9.1). TP-0b.6x (review B-5). IDs ending in "x" are test-architect additions, not LLD
-// test-plan IDs. Kobalte renders the combobox list in a portal, so its class scan covers the body.
+// §8.5, §9.1). TP-0b.6x (review B-5), and identity's TP-7.45 (P-A-554: the trigger's name). IDs ending
+// in "x" are test-architect additions, not LLD test-plan IDs. Kobalte renders the combobox list in a portal, so its class scan covers the body.
 import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -104,6 +104,15 @@ describe("TP-0b.6x: ComboboxField (P-A-515 (b))", () => {
   };
 
   const optionLabels = () => screen.queryAllByRole("option").map((o) => o.textContent.trim());
+
+  it("TP-7.45 (P-A-554, identity A-148): the field has one button, named exactly 'Time zone', and its combobox input is named exactly 'Time zone'", () => {
+    const { input } = field();
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Time zone" })).toBe(buttons[0]);
+    expect(screen.getByRole("combobox", { name: "Time zone" })).toBe(input);
+  });
 
   it("TP-0b.6x: the label is associated with the input id", () => {
     const { input } = field();

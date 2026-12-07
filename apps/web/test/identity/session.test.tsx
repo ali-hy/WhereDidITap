@@ -1,6 +1,7 @@
 // F-152 session store and SessionProvider, F-153 guards and safeNext, F-154 readFragmentToken
 // (identity LLD §4.14). TP-0.28 rows (a) to (m) and its S-3 rows (signOut, sessionEnded; A-81 and
 // A-82 through main.tsx's wiring with F-150 and F-151), plus extra cases TP-0.28x.
+// S-7: TP-7.41, F-152's replaceMe (A-146), plus TP-7.41x.
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { render } from "@solidjs/testing-library";
 import { isRedirect } from "@tanstack/solid-router";
@@ -18,6 +19,7 @@ import { readFragmentToken } from "../../src/identity/session/fragment.js";
 import { SessionProvider, useSession } from "../../src/identity/session/SessionProvider.js";
 import {
   createSessionStore,
+  type Me,
   type SessionStatus,
   type SessionStore,
 } from "../../src/identity/session/sessionStore.js";
@@ -879,5 +881,140 @@ describe("TP-0.28x (S-6, A-134): markSignedIn() saves the last email (F-152)", (
 
     expect(s.status()).toBe("signed_in");
     expect(storage.map.get(LAST_EMAIL)).toBe("prev@x.test");
+  });
+});
+
+describe("TP-7.41: replaceMe() sets me from a save's answer, with no request (F-152, A-146)", () => {
+  const OTHER_ID = "0190a0b0-1c2d-7e3f-8a4b-5c6d7e8f9a99";
+  /** Every request the store's API client sends, whatever the path. */
+  let requests = 0;
+  const countingFetch: typeof fetch = (input, init) => {
+    requests += 1;
+    return scriptedFetch(input, init);
+  };
+
+  /** mapStorage whose methods are spies. */
+  function spyStorage(initial: Record<string, string> = {}) {
+    const inner = mapStorage(initial);
+    return {
+      map: inner.map,
+      getItem: vi.fn(inner.getItem),
+      setItem: vi.fn(inner.setItem),
+      removeItem: vi.fn(inner.removeItem),
+    };
+  }
+
+  function counted(storage: ReturnType<typeof spyStorage>) {
+    const navigate = vi.fn<(href: string) => void>();
+    const queryClient = createQueryClient();
+    const s = createSessionStore({
+      api: createApiClient({ buildNumber: 1, fetch: countingFetch }),
+      queryClient,
+      navigate,
+      storage,
+    });
+    return { s, navigate, queryClient };
+  }
+
+  /** Signed in through an awaited markSignedIn(); then the request count and spies reset. */
+  async function signedIn() {
+    const storage = spyStorage();
+    const made = counted(storage);
+    await made.s.boot();
+    await made.s.markSignedIn();
+    expect(made.s.status()).toBe("signed_in");
+    expect(made.s.me()).toMatchObject({ id: ME.id });
+    made.queryClient.setQueryData(SENTINEL, 1);
+    storage.getItem.mockClear();
+    storage.setItem.mockClear();
+    storage.removeItem.mockClear();
+    requests = 0;
+    return { ...made, storage };
+  }
+
+  /** The store's current me, which must be set. */
+  function current(s: SessionStore): Me {
+    const me = s.me();
+    if (me === null) throw new Error("me isn't set");
+    return me;
+  }
+
+  /** Lets pending promises and timers run, so a request started by the call would be counted. */
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("TP-7.41 (a): replaceMe({ ...ME, theme: 'dark', locale: 'en-XA' }) → me() is that object at once; still signed_in, endedDuringBoot unchanged; no request; no storage write (marker and last email untouched)", async () => {
+    const { s, storage } = await signedIn();
+    const before = s.endedDuringBoot();
+    const next: Me = { ...current(s), theme: "dark", locale: "en-XA" };
+
+    s.replaceMe(next);
+
+    expect(s.me()).toBe(next);
+    expect(s.status()).toBe("signed_in");
+    expect(s.endedDuringBoot()).toBe(before);
+    await settle();
+    expect(requests).toBe(0);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(storage.removeItem).not.toHaveBeenCalled();
+    expect(storage.map.get(MARKER)).toBe("1");
+    expect(storage.map.get(LAST_EMAIL)).toBe(ME.email);
+    expect(s.me()).toBe(next);
+  });
+
+  it("TP-7.41 (b): replaceMe with another user's id → me() unchanged", async () => {
+    const { s } = await signedIn();
+    const mine = current(s);
+
+    s.replaceMe({ ...mine, id: OTHER_ID, displayName: "Someone Else" });
+
+    expect(s.me()).toBe(mine);
+    expect(s.status()).toBe("signed_in");
+    await settle();
+    expect(requests).toBe(0);
+  });
+
+  it("TP-7.41 (c): after signOut(), replaceMe(ME) → me() still null, signed_out", async () => {
+    const { s } = await signedIn();
+    const mine = current(s);
+    server.use(http.post("*/api/v1/auth/sign-out", () => HttpResponse.json({ ok: true })));
+    await s.signOut();
+    expect(s.status()).toBe("signed_out");
+    requests = 0;
+
+    s.replaceMe(mine);
+
+    expect(s.me()).toBeNull();
+    expect(s.status()).toBe("signed_out");
+    await settle();
+    expect(requests).toBe(0);
+  });
+
+  it("TP-7.41 (d): a store whose boot probe failed (network, unavailable), replaceMe(ME) → me() still null, unavailable", async () => {
+    const signedInStore = await signedIn();
+    const mine = current(signedInStore.s);
+    const storage = spyStorage({ [MARKER]: "1" });
+    const { s } = counted(storage);
+    script = ["network"];
+    await s.boot();
+    expect(s.status()).toBe("unavailable");
+    requests = 0;
+
+    s.replaceMe(mine);
+
+    expect(s.me()).toBeNull();
+    expect(s.status()).toBe("unavailable");
+    await settle();
+    expect(requests).toBe(0);
+  });
+
+  it("TP-7.41x: replaceMe leaves the query cache as it was (A-146: it touches nothing but me)", async () => {
+    const { s, queryClient } = await signedIn();
+
+    s.replaceMe({ ...current(s), displayName: "Mona Adel" });
+
+    expect(queryClient.getQueryData(SENTINEL)).toBe(1);
+    expect(s.me()).toMatchObject({ displayName: "Mona Adel" });
   });
 });

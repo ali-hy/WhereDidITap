@@ -134,12 +134,12 @@ describe("TP-7.1: me.updateProfile updates the changed fields and publishes only
     expect(await published()).toEqual([]);
   });
 
-  it("TP-7.1: zone and currency → both stored, one event { userId, fields: ['timeZone', 'baseCurrency'] }", async () => {
+  it("TP-7.1: zone and currency with the patch's keys in the order baseCurrency, timeZone → both stored, one event { userId, fields: ['timeZone', 'baseCurrency'] } (F-90's fixed order, A-152)", async () => {
     const { user, accessToken } = await signedInUser({ timeZone: "UTC", baseCurrency: "USD" });
 
     const res = await updateProfile(accessToken, {
-      timeZone: "Africa/Cairo",
       baseCurrency: "EGP",
+      timeZone: "Africa/Cairo",
     });
 
     expect(res.status, res.body).toBe(200);
