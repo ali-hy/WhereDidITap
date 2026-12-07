@@ -29,14 +29,6 @@ function lastEmail(): string {
   }
 }
 
-function rememberEmail(email: string): void {
-  try {
-    localStorage.setItem(LAST_EMAIL_KEY, email);
-  } catch {
-    // Blocked storage: the field just isn't prefilled next time.
-  }
-}
-
 const FIELD = { email: "signin-email", password: "signin-password" } as const;
 
 export function SignInPage(): JSX.Element {
@@ -128,7 +120,6 @@ export function SignInPage(): JSX.Element {
         password: password(),
         tokenDelivery: "cookie",
       });
-      rememberEmail(email().trim());
       if (result.status === "two_step_required") {
         await navigate({
           href:

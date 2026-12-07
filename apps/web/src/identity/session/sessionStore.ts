@@ -6,6 +6,9 @@ import type { ApiClient } from "../../api/client.js";
 import { toAppError } from "../../api/errors.js";
 import { safeNext } from "../routes/guards.js";
 import { clearNewCodesRequest } from "../settings/newCodesIntent.js";
+import { clearResume } from "../settings/resumeAfterConfirm.js";
+
+const LAST_EMAIL_KEY = "budmon.lastEmail";
 
 export type Me = Awaited<ReturnType<ApiClient["me"]["get"]>>;
 export type SessionStatus = "loading" | "signed_in" | "signed_out" | "unavailable";
@@ -72,6 +75,13 @@ export function createSessionStore(deps: {
       // Blocked storage: the probe decides on the next visit.
     }
   };
+  const rememberEmail = (email: string): void => {
+    try {
+      storage()?.setItem(LAST_EMAIL_KEY, email);
+    } catch {
+      // Blocked storage: the sign-in field just isn't prefilled next time.
+    }
+  };
   const removeMarker = (): void => {
     try {
       storage()?.removeItem(SESSION_MARKER);
@@ -86,7 +96,7 @@ export function createSessionStore(deps: {
   };
 
   /** Exactly one request: the default retries would keep the boot screen blank. */
-  async function probe(): Promise<void> {
+  async function probe(writeEmail = false): Promise<void> {
     try {
       const result = await deps.queryClient.query({
         queryKey: ["me"],
@@ -96,6 +106,7 @@ export function createSessionStore(deps: {
       });
       setMe(result);
       setError(undefined);
+      if (writeEmail) rememberEmail(result.email);
       settle("signed_in");
     } catch (e) {
       const app = toAppError(e);
@@ -134,7 +145,7 @@ export function createSessionStore(deps: {
     async markSignedIn() {
       writeMarker();
       setEndedDuringBoot(false);
-      await probe();
+      await probe(true);
     },
     async signOut(options) {
       signingOut = true;
@@ -148,6 +159,7 @@ export function createSessionStore(deps: {
       }
       removeMarker();
       clearNewCodesRequest();
+      clearResume();
       deps.queryClient.clear();
       setMe(null);
       settle("signed_out");
@@ -156,6 +168,7 @@ export function createSessionStore(deps: {
     sessionEnded(next) {
       removeMarker();
       clearNewCodesRequest();
+      clearResume();
       if (signingOut) return;
       setMe(null);
       // During the boot probe the guard that awaits `ready()` does the one redirect. The probe's
