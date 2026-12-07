@@ -26,6 +26,8 @@ export interface SessionStore {
   retry(): Promise<void>;
   /** Writes the marker, then re-reads `me`. */
   markSignedIn(): Promise<void>;
+  /** Swaps in the same user's updated `me`; sync, no request, nothing else touched. */
+  replaceMe(next: Me): void;
   /** Ends the session on the server first; throws, staying signed in, when that fails. */
   signOut(options?: { navigate?: boolean }): Promise<void>;
   /** F-150's `onSessionEnded`: the session is gone without the user asking. */
@@ -146,6 +148,10 @@ export function createSessionStore(deps: {
       writeMarker();
       setEndedDuringBoot(false);
       await probe(true);
+    },
+    replaceMe(next) {
+      if (status() !== "signed_in" || me()?.id !== next.id) return;
+      setMe(next);
     },
     async signOut(options) {
       signingOut = true;

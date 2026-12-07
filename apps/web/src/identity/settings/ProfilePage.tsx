@@ -51,6 +51,7 @@ export function ProfilePage(): JSX.Element {
   const { t, locale } = useI18n();
   const api = useApi();
   const session = useSession();
+  let heading: HTMLElement | undefined;
   createEffect(() => {
     setDocumentTitle(t(m.settingsProfile), t);
   });
@@ -64,7 +65,13 @@ export function ProfilePage(): JSX.Element {
 
   return (
     <>
-      <h1 tabindex="-1" class="text-2xl font-semibold text-fg">
+      <h1
+        tabindex="-1"
+        class="text-2xl font-semibold text-fg"
+        ref={(el) => {
+          heading = el;
+        }}
+      >
         {t(m.settingsProfile)}
       </h1>
       <Switch>
@@ -74,6 +81,7 @@ export function ProfilePage(): JSX.Element {
             currencies={options.data?.currencies.map((c) => c.code) ?? []}
             locales={options.data?.locales ?? []}
             locale={locale}
+            focusHeading={() => heading?.focus()}
           />
         </Match>
         <Match when={options.isError}>
@@ -115,6 +123,7 @@ function ProfileForm(props: {
   currencies: readonly string[];
   locales: readonly string[];
   locale: () => string;
+  focusHeading: () => void;
 }): JSX.Element {
   const { t } = useI18n();
   const api = useApi();
@@ -208,22 +217,27 @@ function ProfileForm(props: {
 
   const send = async (body: Patch): Promise<void> => {
     setBusy(true);
+    let me: Me;
     try {
-      const me = await api.me.updateProfile(body);
-      const refreshAll = body.baseCurrency !== undefined || body.timeZone !== undefined;
-      fillFrom(me);
-      setErrors({});
-      setSummary([]);
-      showToast({ tone: "success", message: t(m.profileSaved) });
-      // The session's `me` re-read applies the language and appearance.
-      await session.markSignedIn();
-      if (refreshAll) await queryClient.invalidateQueries();
-      else await queryClient.invalidateQueries({ queryKey: ["me"] });
+      me = await api.me.updateProfile(body);
     } catch (err) {
       fail(err);
-    } finally {
       setBusy(false);
+      return;
     }
+    // Focus on Save changes, <body> or nowhere is lost once Save goes disabled.
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body || active === saveButton;
+    const refreshAll = body.baseCurrency !== undefined || body.timeZone !== undefined;
+    fillFrom(me);
+    setErrors({});
+    setSummary([]);
+    session.replaceMe(me);
+    showToast({ tone: "success", message: t(m.profileSaved) });
+    setBusy(false);
+    if (focusLost) props.focusHeading();
+    if (refreshAll) void queryClient.invalidateQueries();
+    else void queryClient.invalidateQueries({ queryKey: ["me"] });
   };
 
   const fail = (err: unknown): void => {
@@ -250,8 +264,14 @@ function ProfileForm(props: {
         setError(mapped[0], mapped[1](issue.code));
         first ??= mapped[0];
       }
-      if (first !== undefined) {
+      const unmapped = issues.some((issue) => fieldFor[String(issue.path[0])] === undefined);
+      if (first !== undefined && !unmapped) {
         document.getElementById(IDS[first])?.focus();
+        return;
+      }
+      if (first !== undefined) {
+        const { descriptor, values } = identityErrorMessage(error, "mutation");
+        setSummary([{ text: t(descriptor, values) }]);
         return;
       }
     }
