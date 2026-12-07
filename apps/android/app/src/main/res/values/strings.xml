@@ -114,6 +114,7 @@
     <string name="invite_title">You\'ve been invited</string>
     <string name="invite_from">%1$s invited %2$s to join.</string>
     <string name="invite_from_owner">Your owner invitation for %1$s.</string>
+    <string name="invite_google_account_in_use">This Google account is already used by another account. Use a different Google account or a password.</string>
     <string name="invite_use_password">Use a password</string>
     <string name="invite_expires">This invitation expires on %1$s.</string>
     <string name="invite_problem_title">This invitation can\'t be used</string>

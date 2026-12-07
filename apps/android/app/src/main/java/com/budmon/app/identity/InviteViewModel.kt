@@ -183,6 +183,8 @@ constructor(
                 val error = (e as? ApiException)?.error ?: ApiError.Unknown
                 if (error is ApiError.Defined && error.key.startsWith("INVITATION_")) {
                     state = problemState(error)
+                } else if (error is ApiError.Defined && error.key == "GOOGLE_ACCOUNT_IN_USE") {
+                    formError = UiText(R.string.invite_google_account_in_use)
                 } else {
                     formError = IdentityErrorMessages.forError(error, Operation.Create)
                 }
@@ -457,7 +459,12 @@ constructor(
                     return
                 }
 
-                "GOOGLE_ACCOUNT_IN_USE", "GOOGLE_ACCOUNT_NOT_ALLOWED" -> {
+                "GOOGLE_ACCOUNT_IN_USE" -> {
+                    backToJoinWith(UiText(R.string.invite_google_account_in_use))
+                    return
+                }
+
+                "GOOGLE_ACCOUNT_NOT_ALLOWED" -> {
                     backToJoinWith(IdentityErrorMessages.forError(error, Operation.Create))
                     return
                 }

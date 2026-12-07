@@ -69,6 +69,7 @@
   "invite.fromOwner": "Your owner invitation for {email}.",
   "invite.full": "There's no room for new people right now. {inviter} and the administrator have been told.",
   "invite.fullNoInviter": "There's no room for new people right now. The administrator has been told.",
+  "invite.googleAccountInUse": "This Google account is already used by another account. Use a different Google account or a password.",
   "invite.haveAccount": "Already have an account? Sign in",
   "invite.problem.askAnyone": "Ask someone who already has an account to invite you again.",
   "invite.problem.askInviter": "Ask {inviter} to send a new one.",

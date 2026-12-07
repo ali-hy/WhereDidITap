@@ -373,6 +373,11 @@ export const identityMessages = defineMessages({
     id: "form.password.required",
     defaultMessage: "Enter your password.",
   },
+  inviteGoogleAccountInUse: {
+    id: "invite.googleAccountInUse",
+    defaultMessage:
+      "This Google account is already used by another account. Use a different Google account or a password.",
+  },
   inviteSignedInAsOther: {
     id: "invite.signedInAsOther",
     defaultMessage: "You're signed in as {email}. Sign out to accept this invitation.",

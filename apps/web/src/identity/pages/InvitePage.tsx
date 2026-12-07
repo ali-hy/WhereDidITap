@@ -221,6 +221,15 @@ export function InvitePage(): JSX.Element {
 
   /** Shows text or the cancelled line in join's error area. */
   const showInJoin = (notice: GoogleNotice): void => {
+    if (
+      notice.kind === "error" &&
+      notice.error.kind === "defined" &&
+      notice.error.key === "GOOGLE_ACCOUNT_IN_USE"
+    ) {
+      setJoinCancelled(false);
+      setJoinSummary([{ text: t(m.inviteGoogleAccountInUse) }]);
+      return;
+    }
     const view = noticeView(notice, "text");
     setJoinCancelled(view.kind === "status");
     setJoinSummary(view.kind === "summary" ? [{ text: t(view.descriptor, view.values) }] : []);
@@ -770,7 +779,11 @@ function SetupForm(props: {
         props.onBackToJoin(t(m.setupTicketExpired));
         return;
       }
-      if (error.key === "GOOGLE_ACCOUNT_IN_USE" || error.key === "GOOGLE_ACCOUNT_NOT_ALLOWED") {
+      if (error.key === "GOOGLE_ACCOUNT_IN_USE") {
+        props.onBackToJoin(t(m.inviteGoogleAccountInUse));
+        return;
+      }
+      if (error.key === "GOOGLE_ACCOUNT_NOT_ALLOWED") {
         const { descriptor, values } = identityErrorMessage(error, "create");
         props.onBackToJoin(t(descriptor, values));
         return;
