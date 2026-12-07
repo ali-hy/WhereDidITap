@@ -1,6 +1,7 @@
 // Linking, confirming with and disconnecting Google while signed in (identity LLD §4.7 F-81, F-83,
 // F-86 link and confirm, F-87; §5.3; HLD J-19, J-20, D-7, D-13) over HTTP, against §10.1's fake
-// Google. TP-6.8, TP-6.9, TP-6.11, plus extra cases ending in "x".
+// Google. TP-6.8, TP-6.9 (each with A-129's unverified case), TP-6.11, plus extra cases ending in
+// "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { Temporal } from "@budmon/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -231,6 +232,30 @@ describe("TP-6.8: linking Google (me.googleStart link, me.googleComplete)", () =
     expect((await googleIdentityOf(h, user.id))?.["google_sub"]).toBe("s-unverified");
   });
 
+  it("TP-6.8 (A-129): another user V without Google, fresh step-up, claims emailVerified false with an email no user has → { status: linked }; email_at_link = that email; google_linked recorded and emailed", async () => {
+    const v = await userFactory(h);
+    await passwordFactory(h, v.id);
+    const session = await webSession(h, v.id, { now: NOW, confirmedAt: NOW });
+
+    const { complete } = await runWebFlow(g, {
+      intent: "link",
+      returnTo: "/settings/security",
+      session,
+      claims: { sub: "s-v-unverified", email: "Nobody.Has@Example.com", emailVerified: false },
+    });
+
+    expect(complete.status, complete.body).toBe(200);
+    expect(complete.json()).toEqual({ status: "linked", returnTo: "/settings/security" });
+    expect(await googleIdentityOf(h, v.id)).toMatchObject({
+      google_sub: "s-v-unverified",
+      email_at_link: "nobody.has@example.com",
+    });
+    expect(await kinds(v.id)).toEqual(["google_linked"]);
+    const jobs = await emailJobs(g, "google_linked");
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.refId).toBe(v.id);
+  });
+
   it("TP-6.8x: me.googleStart without a session → 401 UNAUTHENTICATED", async () => {
     const res = await call(
       g.app,
@@ -331,6 +356,25 @@ describe("TP-6.9: confirming with Google (me.googleStart confirm)", () => {
       status: "confirmed",
       confirmedUntil: wire(NOW.add({ minutes: 10 })),
       returnTo: "/settings/security/two-step",
+    });
+    expect(ms((await sessionsOf(h, user.id))[0]?.["confirmed_at"])).toBe(NOW.epochMilliseconds);
+  });
+
+  it("TP-6.9 (A-129): valid with emailVerified false → { status: confirmed } (confirm matches by sub only); the session's confirmed_at = now", async () => {
+    const { user, sub, session } = await googleOnlyUser();
+
+    const { complete } = await runWebFlow(g, {
+      intent: "confirm",
+      returnTo: "/settings/security",
+      session,
+      claims: { sub, email: "linked.google@example.com", emailVerified: false },
+    });
+
+    expect(complete.status, complete.body).toBe(200);
+    expect(complete.json()).toEqual({
+      status: "confirmed",
+      confirmedUntil: wire(NOW.add({ minutes: 10 })),
+      returnTo: "/settings/security",
     });
     expect(ms((await sessionsOf(h, user.id))[0]?.["confirmed_at"])).toBe(NOW.epochMilliseconds);
   });

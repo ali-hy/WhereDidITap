@@ -1,7 +1,7 @@
 // S-6 Google sign-in in the browser (identity LLD §8.1, F-155 to F-161, F-164's Google and password
 // sections, F-166's google factor, F-176; HLD J-18 to J-20; §10.1's e2e fake Google): TP-6.30 to
-// TP-6.32, TP-6.34, TP-6.38, TP-6.39, TP-6.44 (A-126), TP-6.46 (A-127), plus extra cases ending in
-// "x".
+// TP-6.32, TP-6.34, TP-6.38, TP-6.39, TP-6.44 (A-126), TP-6.46 (A-127, A-135), TP-6.53 (A-131),
+// TP-6.54 (A-132), TP-6.56 (A-133), TP-6.57 (A-134), plus extra cases ending in "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 //
 // - Pages that use Google open http://localhost:<E2E_WEB_PORT> (§10.1 "Origins"); 127.0.0.1 isn't
@@ -52,6 +52,11 @@ const DISCONNECT_CONFIRM = "Disconnect Google? You'll sign in with your email an
 const NEED_PASSWORD = "Add a password first, so you can still sign in.";
 const PASSWORD_ADDED = "Password added. You can now sign in with your email and password too.";
 const AUTO_LINKED = "Google sign-in is now connected to your account.";
+/** error.googleAccountInUse: Settings' one sentence. */
+const IN_USE = "This Google account is already used by another account.";
+/** invite.googleAccountInUse (A-132): the invitation page's two sentences. */
+const INVITE_IN_USE =
+  "This Google account is already used by another account. Use a different Google account or a password.";
 /** google.disconnected (A-123 (11), confirmed by the owner 2026-12-06). */
 const DISCONNECTED = "Google sign-in disconnected.";
 /** In the server's common-password list (LD-5), 12 characters. */
@@ -178,6 +183,30 @@ async function connectGoogle(page: Page, google: GoogleAccount): Promise<void> {
   await expect(
     googleSection(page).getByText(looseText(`Connected as ${google.email}`)),
   ).toBeVisible();
+}
+
+/** Every main-frame URL the page goes through (loads and history changes). */
+function recordUrls(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) urls.push(frame.url());
+  });
+  return urls;
+}
+
+/** A user whose verified address Google sign-in auto-linked to `google`; signed out after. */
+async function userLinkedTo(
+  page: Page,
+  request: APIRequestContext,
+  google: GoogleAccount,
+): Promise<void> {
+  const owner = await createUser(request, { name: "Owner Of Google" });
+  await useGoogleAccount(page, { ...google, email: owner.email });
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+  await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Owner Of Google."));
+  await signOutFromMenu(page);
+  await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
 }
 
 test.describe("TP-6.30: the Google button follows auth.methods", () => {
@@ -365,7 +394,7 @@ test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155
     await expect(orText(page)).toHaveCount(0);
   });
 
-  test("TP-6.46x: while auth.methods is loading → the form shows, with no Continue with Google, no 'or' and no hint; once it answers available, all three show (F-155)", async ({
+  test("TP-6.46 (f): while auth.methods is held → the h1, Email, Password, Forgot password?, Sign in and the invite-only note show, with no Continue with Google, no 'or' and no hint; once it answers available, all three show in (a)'s order (F-155, F-160; A-135)", async ({
     page,
   }) => {
     const held: Route[] = [];
@@ -376,19 +405,55 @@ test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155
     await page.goto("/sign-in");
     await expect.poll(() => held.length).toBe(1);
 
+    await expect(main(page).locator("h1")).toHaveText(catalogText("Sign in"));
     await expect(emailField(page)).toBeVisible();
+    await expect(passwordInput(page)).toBeVisible();
+    await expect(forgot(page)).toBeVisible();
     await expect(signInButton(page)).toBeVisible();
+    await expect(inviteOnly(page)).toBeVisible();
     await expect(googleButton(page)).toHaveCount(0);
     await expect(orText(page)).toHaveCount(0);
     await expect(hint(page)).toHaveCount(0);
 
     await held[0]?.fulfill({ status: 200, json: { password: true, google: "available" } });
+
     await expect(googleButton(page)).toBeVisible();
     await expect(orText(page)).toBeVisible();
     await expect(hint(page)).toBeVisible();
+    await expectInOrder(
+      main(page).locator("h1"),
+      googleButton(page),
+      orText(page),
+      emailField(page),
+      passwordInput(page),
+      forgot(page),
+      signInButton(page),
+      hint(page),
+      inviteOnly(page),
+      privacy(page),
+    );
   });
 
-  test("TP-6.46x: auth.methods failing with 500 → the form shows, with no Continue with Google, no 'or' and no hint (F-155)", async ({
+  test("TP-6.46 (f): while auth.methods is held, Email is prefilled with the stored last email (F-155)", async ({
+    page,
+  }) => {
+    const last = uniqueEmail();
+    await page.addInitScript((email) => {
+      localStorage.setItem("budmon.lastEmail", email);
+    }, last);
+    const held: Route[] = [];
+    await page.route("**/api/v1/auth/methods", (route) => {
+      held.push(route);
+    });
+
+    await page.goto("/sign-in");
+    await expect.poll(() => held.length).toBe(1);
+
+    await expect(emailField(page)).toHaveValue(last);
+    await expect(googleButton(page)).toHaveCount(0);
+  });
+
+  test("TP-6.46 (g): auth.methods failing with 500 → after the failed answer has rendered, the same form visible and usable, with no Continue with Google, no 'or' and no hint (F-155, F-160; A-135)", async ({
     page,
   }) => {
     await page.route("**/api/v1/auth/methods", (route) =>
@@ -413,11 +478,19 @@ test.describe("TP-6.46: sign-in's order and the Google hint; join's order (F-155
         ),
     );
 
+    await expect(main(page).locator("h1")).toHaveText(catalogText("Sign in"));
     await expect(emailField(page)).toBeVisible();
+    await expect(passwordInput(page)).toBeVisible();
+    await expect(forgot(page)).toBeVisible();
     await expect(signInButton(page)).toBeVisible();
+    await expect(inviteOnly(page)).toBeVisible();
     await expect(googleButton(page)).toHaveCount(0);
     await expect(orText(page)).toHaveCount(0);
     await expect(hint(page)).toHaveCount(0);
+    await emailField(page).fill("someone@example.invalid");
+    await passwordInput(page).fill("not the right password");
+    await expect(emailField(page)).toHaveValue("someone@example.invalid");
+    await expect(signInButton(page)).toBeEnabled();
   });
 });
 
@@ -961,30 +1034,6 @@ test.describe("TP-6.31: disconnecting Google (F-164, HLD J-20; A-123)", () => {
 });
 
 test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-155, F-156, F-159, F-161, F-176; A-123)", () => {
-  /** Every main-frame URL the page goes through (loads and history changes). */
-  function recordUrls(page: Page): string[] {
-    const urls: string[] = [];
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame()) urls.push(frame.url());
-    });
-    return urls;
-  }
-
-  /** A user whose verified address Google sign-in auto-linked to `google`; signed out after. */
-  async function userLinkedTo(
-    page: Page,
-    request: APIRequestContext,
-    google: GoogleAccount,
-  ): Promise<void> {
-    const owner = await createUser(request, { name: "Owner Of Google" });
-    await useGoogleAccount(page, { ...google, email: owner.email });
-    await page.goto("/sign-in");
-    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
-    await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Owner Of Google."));
-    await signOutFromMenu(page);
-    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
-  }
-
   test("TP-6.38 (a): sign-in with a verified address that has no account → /sign-in, h1 'Sign in', an alert with error.googleAccountUnknown naming the Google email; no URL of the page holds the email", async ({
     page,
   }) => {
@@ -1025,7 +1074,7 @@ test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-1
     );
   });
 
-  test("TP-6.38 (c): on an invitation's join, a Google account already linked to another user → back on /invite's join with error.googleAccountInUse in its alert", async ({
+  test("TP-6.38 (c): on an invitation's join, a Google account already linked to another user → back on /invite's join with invite.googleAccountInUse (both sentences, A-132) in its alert", async ({
     page,
     request,
   }) => {
@@ -1038,9 +1087,7 @@ test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-1
 
     await expect(page).toHaveURL((u) => u.pathname === "/invite");
     await expect(page.locator("main h1")).toHaveText(catalogText("You've been invited"));
-    await expect(page.locator("main").getByRole("alert")).toHaveText(
-      looseText("This Google account is already used by another account."),
-    );
+    await expect(page.locator("main").getByRole("alert")).toHaveText(looseText(INVITE_IN_USE));
     await expect(page.getByRole("button", { name: catalogText("Use a password") })).toBeVisible();
   });
 
@@ -1076,11 +1123,7 @@ test.describe("TP-6.38: Google outcomes on the right page, never in the URL (F-1
       .click();
 
     await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
-    await expectToast(
-      page,
-      "error",
-      looseText("This Google account is already used by another account."),
-    );
+    await expectToast(page, "error", looseText(IN_USE));
     await expect(googleSection(page).getByText(catalogText("Not connected"))).toBeVisible();
   });
 
@@ -1444,7 +1487,7 @@ test.describe("TP-6.39: Add a password (F-164, HLD J-18; A-123)", () => {
     await expect(dialog.getByLabel(catalogText("New password"))).toHaveValue(COMMON_PASSWORD);
   });
 
-  test("TP-6.39 (d): after __test/sessions/unconfirm, Add a password asks Confirm it's you with Continue with Google → back on /settings/security with confirm.done; Add a password again opens the dialog", async ({
+  test("TP-6.39 (d): after __test/sessions/unconfirm, Add a password asks Confirm it's you with Continue with Google → back on /settings/security with confirm.done and the add dialog open by itself, its field empty (A-131); a valid password and Save password → password.added", async ({
     page,
     request,
   }) => {
@@ -1462,12 +1505,17 @@ test.describe("TP-6.39: Add a password (F-164, HLD J-18; A-123)", () => {
     expect(await start).toEqual({ intent: "confirm", returnTo: "/settings/security" });
     await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
     await expect(toastWith(page, looseText(CONFIRMED))).toBeVisible();
-    await expect(addDialog(page)).toHaveCount(0);
-
-    await addButton(page).click();
-
-    await expect(addDialog(page)).toBeVisible();
+    const dialog = addDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel(catalogText("New password"))).toHaveValue("");
     await expect(confirmItsYou(page)).toHaveCount(0);
+
+    await dialog.getByLabel(catalogText("New password")).fill(ADDED_PASSWORD);
+    const add = page.waitForResponse(isPost("/api/v1/me/password/add"));
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+
+    expect((await add).status()).toBe(200);
+    await expectToast(page, "success", looseText(PASSWORD_ADDED));
   });
 });
 
@@ -1643,5 +1691,631 @@ test.describe("TP-6.34: the e2e fake Google's routes", () => {
     } finally {
       await ctx.dispose();
     }
+  });
+});
+
+// ---- A-131 to A-134 (LLD v0.82) ----
+
+/** F-177's key (A-131). */
+const RESUME_KEY = "budmon.resumeAfterConfirm";
+
+/** The tab's stored resume intent, or null. */
+const resumeKey = (page: Page): Promise<string | null> =>
+  page.evaluate((key) => sessionStorage.getItem(key), RESUME_KEY);
+
+/** Stores `value` as the tab's resume intent (no reload). */
+async function storeResume(page: Page, value: unknown): Promise<void> {
+  await page.evaluate(
+    ([key, v]) => {
+      sessionStorage.setItem(key, typeof v === "string" ? v : JSON.stringify(v));
+    },
+    [RESUME_KEY, value] as const,
+  );
+}
+
+/** A resume intent for `userId` stamped with the browser's clock, `ageMs` ago. */
+async function storeResumeFor(page: Page, userId: string, ageMs = 0): Promise<void> {
+  await page.evaluate(
+    ([key, id, age]) => {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ action: "add_password", userId: id, at: Date.now() - age }),
+      );
+    },
+    [RESUME_KEY, userId, ageMs] as const,
+  );
+}
+
+/** The signed-in user's id, from GET /api/v1/me with the page's cookies. */
+async function meId(page: Page): Promise<string> {
+  const id = await page.evaluate(async (headers) => {
+    const res = await fetch("/api/v1/me", { headers });
+    return ((await res.json()) as { id?: unknown }).id;
+  }, WEB_CLIENT);
+  expect(typeof id).toBe("string");
+  return String(id);
+}
+
+/** The network quiet and two frames drawn, so whatever the page does on mount has happened. */
+async function settled(page: Page): Promise<void> {
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve();
+          });
+        }),
+      ),
+  );
+}
+
+/** Every POST to me/password/add the page sends from now on. */
+function recordPasswordAdds(page: Page): string[] {
+  const adds: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/v1/me/password/add" && r.method() === "POST")
+      adds.push(r.postData() ?? "");
+  });
+  return adds;
+}
+
+/** The password section's Add a password. */
+const passwordAddButton = (page: Page): Locator =>
+  passwordSection(page).getByRole("button", { name: catalogText("Add a password") });
+
+/** The Google section's Add a password (under google.needPassword). */
+const googleAddButton = (page: Page): Locator =>
+  googleSection(page).getByRole("button", { name: catalogText("Add a password") });
+
+/** The add dialog, titled password.add. */
+const addPasswordDialog = (page: Page): Locator =>
+  page.getByRole("dialog", { name: catalogText("Add a password") });
+
+/** Any toast on screen (the toaster's items carry data-tone). */
+const anyToast = (page: Page): Locator => page.locator("[data-tone]");
+
+test.describe("TP-6.53: Add a password reopens after a Google step-up (F-164, F-161, F-152, F-177; A-131, HLD J-15)", () => {
+  /** A Google-only user U on Sign-in & security, its step-up expired. */
+  async function staleGoogleOnly(
+    page: Page,
+    request: APIRequestContext,
+    name: string,
+  ): Promise<{ email: string; google: GoogleAccount }> {
+    const user = await signUpWithGoogle(page, request, name);
+    await openSecurity(page);
+    await unconfirmSessions(request, user.email);
+    return user;
+  }
+
+  /** Presses `button`, then Continue with Google in F-166's dialog. */
+  async function stepUpWithGoogle(page: Page, button: Locator): Promise<void> {
+    await button.click();
+    const stepUp = confirmItsYou(page);
+    await expect(stepUp).toBeVisible();
+    await stepUp.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+  }
+
+  /** Back on /settings/security with confirm.done and the add dialog open by itself, empty and focused. */
+  async function expectReopened(page: Page): Promise<Locator> {
+    await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
+    await expect(toastWith(page, looseText(CONFIRMED))).toBeVisible();
+    const dialog = addPasswordDialog(page);
+    await expect(dialog).toBeVisible();
+    const field = dialog.getByLabel(catalogText("New password"));
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    return dialog;
+  }
+
+  /** The page has settled with no dialog and no stored intent. */
+  async function expectNoResume(page: Page): Promise<void> {
+    await settled(page);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await resumeKey(page)).toBeNull();
+  }
+
+  test("TP-6.53 (a): the password section's Add a password → Confirm it's you → Continue with Google → back with confirm.done and the add dialog open, empty and focused; no request until Save password; then 200 and password.added; the key gone; no URL holds resume or add_password", async ({
+    page,
+    request,
+  }) => {
+    await staleGoogleOnly(page, request, "Resume Password");
+    const urls = recordUrls(page);
+    const adds = recordPasswordAdds(page);
+
+    await stepUpWithGoogle(page, passwordAddButton(page));
+
+    const dialog = await expectReopened(page);
+    await settled(page);
+    expect(adds).toEqual([]);
+    await dialog.getByLabel(catalogText("New password")).fill(ADDED_PASSWORD);
+    const add = page.waitForResponse(isPost("/api/v1/me/password/add"));
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+    const answer = await add;
+    expect(answer.status(), await answer.text()).toBe(200);
+    expect(answer.request().postDataJSON()).toEqual({ newPassword: ADDED_PASSWORD });
+    await expectToast(page, "success", looseText(PASSWORD_ADDED));
+    expect(adds).toHaveLength(1);
+    expect(await resumeKey(page)).toBeNull();
+    const leaks = [...urls, page.url()].filter(
+      (u) => u.includes("resume") || u.includes("add_password"),
+    );
+    expect(urls.length).toBeGreaterThan(1);
+    expect(leaks).toEqual([]);
+  });
+
+  test("TP-6.53 (b): the same from the Google section's Add a password → back with confirm.done and the add dialog open, empty and focused", async ({
+    page,
+    request,
+  }) => {
+    await staleGoogleOnly(page, request, "Resume Google");
+
+    await stepUpWithGoogle(page, googleAddButton(page));
+
+    const dialog = await expectReopened(page);
+    await dialog.getByLabel(catalogText("New password")).fill(ADDED_PASSWORD);
+    const add = page.waitForResponse(isPost("/api/v1/me/password/add"));
+    await dialog.getByRole("button", { name: catalogText("Save password") }).click();
+    expect((await add).status()).toBe(200);
+    await expectToast(page, "success", looseText(PASSWORD_ADDED));
+    expect(await resumeKey(page)).toBeNull();
+  });
+
+  test('TP-6.53 (c): Google cancelled ("cancel": true) → google.cancelled, no dialog, the key gone', async ({
+    page,
+    request,
+  }) => {
+    await staleGoogleOnly(page, request, "Resume Cancelled");
+    await useGoogleAccount(page, googleAccount({ cancel: true }));
+
+    await stepUpWithGoogle(page, passwordAddButton(page));
+
+    await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
+    await expectToast(page, "info", catalogText(CANCELLED));
+    await expectNoResume(page);
+  });
+
+  test("TP-6.53 (d): after the reopen, Escape closes the dialog with focus on the password section's Add a password; after a reload, no dialog", async ({
+    page,
+    request,
+  }) => {
+    await staleGoogleOnly(page, request, "Resume Escape");
+    await stepUpWithGoogle(page, passwordAddButton(page));
+    await expectReopened(page);
+
+    await page.keyboard.press("Escape");
+
+    await expect(addPasswordDialog(page)).toHaveCount(0);
+    await expect(passwordAddButton(page)).toBeFocused();
+
+    await page.reload();
+
+    await expect(page.locator("main h1")).toHaveText(looseText("Sign-in & security"));
+    await expect(passwordAddButton(page)).toBeVisible();
+    await expectNoResume(page);
+  });
+
+  test("TP-6.53 (e): Confirm it's you, then Cancel → no navigation, no dialog, the key gone", async ({
+    page,
+    request,
+  }) => {
+    await staleGoogleOnly(page, request, "Resume Step Cancel");
+    const before = page.url();
+    const urls = recordUrls(page);
+
+    await passwordAddButton(page).click();
+    const stepUp = confirmItsYou(page);
+    await expect(stepUp).toBeVisible();
+    await stepUp.getByRole("button", { name: catalogText("Cancel") }).click();
+
+    await expect(stepUp).toHaveCount(0);
+    await expectNoResume(page);
+    expect(page.url()).toBe(before);
+    expect(urls).toEqual([]);
+  });
+
+  test("TP-6.53 (f1): U freshly signed in, a stored intent for U stamped now → /settings/security opens the add dialog by itself", async ({
+    page,
+    request,
+  }) => {
+    await signUpWithGoogle(page, request, "Resume Fresh");
+    await storeResumeFor(page, await meId(page));
+
+    await openSecurity(page);
+
+    const dialog = addPasswordDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel(catalogText("New password"))).toHaveValue("");
+    expect(await resumeKey(page)).toBeNull();
+  });
+
+  test('TP-6.53 (f2) to (f4): a stored intent for another user, one 600 001 ms old, and "x" → no dialog, the key gone, each', async ({
+    page,
+    request,
+  }) => {
+    await signUpWithGoogle(page, request, "Resume Stale");
+    const id = await meId(page);
+
+    for (const [what, store] of [
+      ["(f2) another user's id", () => storeResumeFor(page, randomUUID())],
+      ["(f3) 600 001 ms old", () => storeResumeFor(page, id, 600_001)],
+      ['(f4) "x"', () => storeResume(page, "x")],
+    ] as const) {
+      await store();
+      expect(await resumeKey(page), what).not.toBeNull();
+
+      await openSecurity(page);
+
+      await expect(passwordAddButton(page), what).toBeVisible();
+      await settled(page);
+      await expect(page.getByRole("dialog"), what).toHaveCount(0);
+      expect(await resumeKey(page), what).toBeNull();
+    }
+  });
+
+  test("TP-6.53 (f5): a stored intent for U after __test/sessions/unconfirm → no dialog, no Confirm it's you, no toast, the key gone", async ({
+    page,
+    request,
+  }) => {
+    const { email } = await signUpWithGoogle(page, request, "Resume Unconfirmed");
+    await storeResumeFor(page, await meId(page));
+    await unconfirmSessions(request, email);
+
+    await openSecurity(page);
+
+    await expect(passwordAddButton(page)).toBeVisible();
+    await expectNoResume(page);
+    await expect(confirmItsYou(page)).toHaveCount(0);
+    await expect(anyToast(page)).toHaveCount(0);
+  });
+
+  test("TP-6.53 (g): with an intent for U stored, Sign out from the account menu → /sign-in, the key gone", async ({
+    page,
+    request,
+  }) => {
+    await signUpWithGoogle(page, request, "Resume Sign Out");
+    await storeResumeFor(page, await meId(page));
+
+    await signOutFromMenu(page);
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
+    expect(await resumeKey(page)).toBeNull();
+  });
+
+  test("TP-6.53 (h): a user P who has a password, with an intent for P → no dialog, Change password shown", async ({
+    page,
+    request,
+  }) => {
+    const p = await createUser(request, { name: "Has Password" });
+    await submitSignIn(page, p.email);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await storeResumeFor(page, await meId(page));
+
+    await openSecurity(page);
+
+    await expect(
+      passwordSection(page).getByRole("button", { name: catalogText("Change password") }),
+    ).toBeVisible();
+    await expectNoResume(page);
+  });
+
+  test("TP-6.53 (i): at Google, another Google account (GOOGLE_ACCOUNT_MISMATCH) → the error.googleAccountMismatch toast, no dialog, the key gone", async ({
+    page,
+    request,
+  }) => {
+    const { google } = await staleGoogleOnly(page, request, "Resume Mismatch");
+    await useGoogleAccount(page, googleAccount());
+
+    await stepUpWithGoogle(page, passwordAddButton(page));
+
+    await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
+    await expectToast(
+      page,
+      "error",
+      looseText(`Choose the Google account you connected (${google.email}).`),
+    );
+    await expectNoResume(page);
+  });
+});
+
+test.describe("TP-6.54: the invitation page's two-sentence 'already used'; Settings keeps one (F-159, F-164; A-132)", () => {
+  test("TP-6.54 (a): join → Continue with Google → set-up → Create account answering 409 GOOGLE_ACCOUNT_IN_USE → join with exactly invite.googleAccountInUse in its alert; Use a password then shows the password field", async ({
+    page,
+    request,
+  }) => {
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    await page.route(
+      "**/api/v1/invitations/accept",
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            defined: true,
+            code: "GOOGLE_ACCOUNT_IN_USE",
+            status: 409,
+            message: "Google account already linked",
+          },
+        }),
+      { times: 1 },
+    );
+    await useGoogleAccount(page, googleAccount());
+    await openInvitation(page, token);
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+    await expect(page.locator("main h1")).toHaveText(catalogText("Set up your account"));
+
+    await page.getByRole("button", { name: catalogText("Create account") }).click();
+
+    await expect(page.locator("main h1")).toHaveText(catalogText("You've been invited"));
+    await expect(page.locator("main").getByRole("alert")).toHaveText(looseText(INVITE_IN_USE));
+    await page.getByRole("button", { name: catalogText("Use a password") }).click();
+    await expect(page.locator("main h1")).toHaveText(catalogText("Set up your account"));
+    await expect(page.locator("main").getByLabel(catalogText("Password"))).toBeVisible();
+  });
+
+  test("TP-6.54 (b): Connect Google in Settings with another user's Google account → an error toast exactly error.googleAccountInUse (no second sentence)", async ({
+    page,
+    request,
+  }) => {
+    const google = googleAccount();
+    await userLinkedTo(page, request, google);
+    const { token } = await createInvitation(request, { email: uniqueEmail() });
+    await signUpThroughUi(page, token, "Settings In Use");
+    await useGoogleAccount(page, google);
+    await openSecurity(page);
+
+    await googleSection(page)
+      .getByRole("button", { name: catalogText("Connect Google") })
+      .click();
+
+    await expect(page).toHaveURL((u) => u.pathname === "/settings/security");
+    await expectToast(page, "error", looseText(IN_USE));
+    await expect(toastWith(page, containingText("Use a different Google account"))).toHaveCount(0);
+  });
+});
+
+test.describe("TP-6.56: the Google section's Add a password is described by google.needPassword (F-164; A-133)", () => {
+  test("TP-6.56: two buttons named Add a password; the Google section's has the description google.needPassword through aria-describedby on its <p>; the password section's has none; activating the Google section's opens the add dialog", async ({
+    page,
+    request,
+  }) => {
+    await signUpWithGoogle(page, request, "Described Button");
+
+    await openSecurity(page);
+
+    await expect(
+      page.locator("main").getByRole("button", { name: catalogText("Add a password") }),
+    ).toHaveCount(2);
+    const googleButton = googleAddButton(page);
+    await expect(googleButton).toHaveAccessibleDescription(looseText(NEED_PASSWORD));
+    const describedBy = await googleButton.getAttribute("aria-describedby");
+    const note = googleSection(page)
+      .locator("p")
+      .filter({ hasText: looseText(NEED_PASSWORD) });
+    await expect(note).toHaveCount(1);
+    expect(describedBy).toBe("security-google-need-password");
+    expect(await note.getAttribute("id")).toBe(describedBy);
+    const passwordButton = passwordAddButton(page);
+    expect(await passwordButton.getAttribute("aria-describedby")).toBeNull();
+    await expect(passwordButton).toHaveAccessibleDescription("");
+
+    await googleButton.click();
+
+    await expect(addPasswordDialog(page)).toBeVisible();
+  });
+});
+
+test.describe("TP-6.57: the web remembers the last email after every successful sign-in, and only then (F-152, F-155; A-134)", () => {
+  const LAST_EMAIL = "budmon.lastEmail";
+  const PREVIOUS = "prev@x.test";
+
+  const lastEmail = (page: Page): Promise<string | null> =>
+    page.evaluate((key) => localStorage.getItem(key), LAST_EMAIL);
+
+  async function setLastEmail(page: Page, value: string): Promise<void> {
+    await page.evaluate(
+      ([key, v]) => {
+        localStorage.setItem(key, v);
+      },
+      [LAST_EMAIL, value] as const,
+    );
+  }
+
+  /** Opens /sign-in (signed out) and stores PREVIOUS as the last email. */
+  async function seedSignedOut(page: Page): Promise<void> {
+    await page.goto("/sign-in");
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
+    await setLastEmail(page, PREVIOUS);
+  }
+
+  /** `email` with alternating letter case. */
+  const mixedCase = (email: string): string =>
+    Array.from(email, (c, i) => (i % 2 === 0 ? c.toUpperCase() : c.toLowerCase())).join("");
+
+  /** Signs A in typing the email in mixed case with surrounding spaces; waits for home. */
+  async function signInMixedCase(page: Page, email: string): Promise<void> {
+    await submitSignIn(page, `  ${mixedCase(email)}  `);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+  }
+
+  /** A reset link's token for `email`, from the e2e stack's memory sender. */
+  async function resetToken(request: APIRequestContext, email: string): Promise<string> {
+    const res = await request.post("/api/v1/auth/password-reset/request", {
+      headers: WEB_CLIENT,
+      data: { email },
+    });
+    expect(res.status()).toBe(200);
+    let token: string | undefined;
+    await expect
+      .poll(
+        async () => {
+          const all = await request.get("/api/v1/__test/emails");
+          expect(all.status()).toBe(200);
+          token = ((await all.json()) as { to: string; subject: string; text: string }[])
+            .filter((m) => m.to === email && /^Reset your wDit password$/.test(m.subject))
+            .map((m) => /\/reset-password#t=(bmp_[A-Za-z0-9_-]{43})/.exec(m.text)?.[1])
+            .find((t): t is string => t !== undefined);
+          return token ?? null;
+        },
+        { timeout: 30_000, intervals: [250] },
+      )
+      .not.toBeNull();
+    if (token === undefined) throw new Error("no reset token");
+    return token;
+  }
+
+  test("TP-6.57 (a): signing in as A, the email typed in mixed case with surrounding spaces → the key = A's stored (lower-case) email", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Last Email A" });
+    await seedSignedOut(page);
+
+    await signInMixedCase(page, a.email);
+
+    await expect.poll(() => lastEmail(page)).toBe(a.email);
+  });
+
+  test("TP-6.57 (b): A with a wrong password → the key still prev@x.test", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Last Email Wrong" });
+    await seedSignedOut(page);
+    const answered = page.waitForResponse(isPost("/api/v1/auth/sign-in"));
+
+    await submitSignIn(page, a.email, "not the right password");
+
+    expect((await answered).status()).toBe(401);
+    await expect(page.locator("main").getByRole("alert")).toBeVisible();
+    await settled(page);
+    expect(await lastEmail(page)).toBe(PREVIOUS);
+  });
+
+  test("TP-6.57 (c): T (password and two-step): prev@x.test on the two-step page; T's email after the code", async ({
+    page,
+    request,
+  }) => {
+    const t = await createUser(request, { name: "Last Email Two Step" });
+    await submitSignIn(page, t.email);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    const { auth } = await enableTwoStep(page, { acknowledge: true });
+    await signOutFromMenu(page);
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
+    await setLastEmail(page, PREVIOUS);
+
+    await submitSignIn(page, t.email);
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in/two-step");
+    await settled(page);
+    expect(await lastEmail(page)).toBe(PREVIOUS);
+    await page
+      .locator("main")
+      .getByLabel(catalogText("Code"))
+      .fill(await auth.nextCode());
+    await page
+      .locator("main")
+      .getByRole("button", { name: catalogText("Verify") })
+      .click();
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect.poll(() => lastEmail(page)).toBe(t.email);
+  });
+
+  test("TP-6.57 (d): G, whose Google email differs from its Budmon email, signs in with Continue with Google → the key = G's Budmon email", async ({
+    page,
+    request,
+  }) => {
+    const g = await createUser(request, { name: "Last Email Google" });
+    await submitSignIn(page, g.email);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    const google = googleAccount();
+    expect(google.email).not.toBe(g.email);
+    await connectGoogle(page, google);
+    await signOutFromMenu(page);
+    await expect(page.locator("main h1")).toHaveText(catalogText("Sign in"));
+    await setLastEmail(page, PREVIOUS);
+
+    await page.getByRole("button", { name: catalogText(CONTINUE_WITH_GOOGLE) }).click();
+
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Last Email Google."));
+    await expect.poll(() => lastEmail(page)).toBe(g.email);
+  });
+
+  test("TP-6.57 (e): an invitation accepted with a password → the key = the invited email", async ({
+    page,
+    request,
+  }) => {
+    const email = uniqueEmail();
+    const { token } = await createInvitation(request, { email });
+    await seedSignedOut(page);
+
+    await signUpThroughUi(page, token, "Last Email Invited");
+
+    await expect.poll(() => lastEmail(page)).toBe(email);
+  });
+
+  test("TP-6.57 (f): an invitation accepted with Google → the key = the invited email (not the Google one)", async ({
+    page,
+    request,
+  }) => {
+    await seedSignedOut(page);
+
+    const { email, google } = await signUpWithGoogle(page, request, "Last Email Invited Google");
+
+    expect(google.email).not.toBe(email);
+    await expect.poll(() => lastEmail(page)).toBe(email);
+  });
+
+  test("TP-6.57 (g): a reset link completed → the key = A's email", async ({ page, request }) => {
+    const a = await createUser(request, { name: "Last Email Reset" });
+    const token = await resetToken(request, a.email);
+    await seedSignedOut(page);
+    await page.goto(`/reset-password#t=${token}`);
+    await expect(page.locator("main h1")).toHaveText(catalogText("Choose a new password"));
+
+    await page
+      .locator("main")
+      .getByLabel(catalogText("New password"))
+      .fill("copper lantern meadow");
+    await page
+      .locator("main")
+      .getByRole("button", { name: catalogText("Save password") })
+      .click();
+
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect.poll(() => lastEmail(page)).toBe(a.email);
+  });
+
+  test("TP-6.57 (h): signed in, the key set to other@x.test, then a reload → still other@x.test (boot doesn't write it)", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Last Email Reload" });
+    await submitSignIn(page, a.email);
+    await expect(page).toHaveURL((u) => u.pathname === "/");
+    await expect.poll(() => lastEmail(page)).toBe(a.email);
+    await setLastEmail(page, "other@x.test");
+
+    await page.reload();
+
+    await expect(page.locator("main h1")).toHaveText(looseText("Welcome, Last Email Reload."));
+    await settled(page);
+    expect(await lastEmail(page)).toBe("other@x.test");
+  });
+
+  test("TP-6.57 (i): after (a), sign out → /sign-in with Email prefilled with A's email", async ({
+    page,
+    request,
+  }) => {
+    const a = await createUser(request, { name: "Last Email Prefill" });
+    await seedSignedOut(page);
+    await signInMixedCase(page, a.email);
+
+    await signOutFromMenu(page);
+
+    await expect(page).toHaveURL((u) => u.pathname === "/sign-in");
+    await expect(page.getByLabel(catalogText("Email"))).toHaveValue(a.email);
   });
 });

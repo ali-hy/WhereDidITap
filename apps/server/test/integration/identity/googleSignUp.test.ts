@@ -1,6 +1,6 @@
 // Google sign-up from an invitation (identity LLD §4.7 F-86 sign_up; F-41's Google method and its
 // A-50 order) through the web flow and invitations.accept over HTTP, against §10.1's fake Google.
-// TP-6.7, TP-6.35, plus extra cases ending in "x".
+// TP-6.7 (with A-129's unverified cases), TP-6.35, plus extra cases ending in "x".
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { Temporal, uuidv7Generator } from "@budmon/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -287,6 +287,55 @@ describe("TP-6.7: Google sign-up with a ticket (F-86 sign_up, F-41)", () => {
       google_sub: "s-diff",
       email_at_link: "personal@gmail.example",
     });
+  });
+
+  it("TP-6.7 (A-129): an unverified Google email other than the invited one → sign_up with it as googleEmail; the accept creates the user with the invited email and a Google identity with that sub and email_at_link, as for a verified one", async () => {
+    const i1 = await invitation({ email: "invited-unverified@example.com" });
+
+    const complete = await signUpFlow(i1, {
+      sub: "s-unverified",
+      email: "Unverified.Self@Gmail.example",
+      emailVerified: false,
+      name: "Una Verified",
+    });
+
+    expect(complete.status, complete.body).toBe(200);
+    const body = complete.json() as { signUpTicket: string };
+    expect(body).toEqual({
+      status: "sign_up",
+      signUpTicket: body.signUpTicket,
+      googleEmail: "unverified.self@gmail.example",
+      suggestedName: "Una Verified",
+      returnTo: "/invite",
+    });
+
+    const res = await acceptWithTicket(i1.token, body.signUpTicket);
+
+    expect(res.status, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ status: "signed_in" });
+    expect(await userByEmail("unverified.self@gmail.example")).toBeUndefined();
+    const user = await userByEmail("invited-unverified@example.com");
+    expect(user).toBeDefined();
+    expect(await googleIdentityOf(h, String(user?.["id"]))).toMatchObject({
+      google_sub: "s-unverified",
+      email_at_link: "unverified.self@gmail.example",
+    });
+  });
+
+  it("TP-6.7 (A-129): an unverified, banned Google email → 403 GOOGLE_ACCOUNT_NOT_ALLOWED (the ban applies whether verified or not); no ticket, no user", async () => {
+    const i1 = await invitation({ email: "invited-banned-unverified@example.com" });
+    await banFactory(h, { email: "banned-unverified@example.com", now: NOW });
+
+    const res = await signUpFlow(i1, {
+      sub: "s-banned-unverified",
+      email: "banned-unverified@example.com",
+      emailVerified: false,
+    });
+
+    expect(res.status).toBe(403);
+    expect(errorOf(res)).toEqual(GOOGLE_ACCOUNT_NOT_ALLOWED);
+    expect(await challengeRows(h, "google_signup")).toEqual([]);
+    expect(await countUsers()).toBe(0);
   });
 
   it("TP-6.7x: completing a sign-up flow whose Google sub is already linked → 409 GOOGLE_ACCOUNT_IN_USE; no ticket", async () => {

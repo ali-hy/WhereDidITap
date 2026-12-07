@@ -1,7 +1,7 @@
 // F-214 SecurityViewModel's S-6 paths (identity LLD §8.2's S-6 block, A-123; HLD J-18 to J-20):
 // - Add a password (openAddPassword, submitAddPassword): TP-6.40's view-model rows, plus TP-6.40x.
 // - The Google section (connectGoogle, openDisconnectGoogle, confirmDisconnectGoogle): TP-6.41's
-//   Security rows, plus TP-6.41x.
+//   Security rows, plus TP-6.41x; TP-6.55 (d) (A-132).
 // The sheet, dialog and sections are ui/AddPasswordScreensTest; addPassword's body is AuthRepositoryGoogleTest.
 // Setup as TP-5.16: a MockK AuthRepository, the real ConfirmationCoordinator around it (with the same
 // FakeGoogleClient), a recording onMeUpdated, Dispatchers.setMain(StandardTestDispatcher).
@@ -443,6 +443,18 @@ class SecurityViewModelGoogleTest {
         assertTrue("no refresh", updates.isEmpty())
         assertFalse(vm.state.googleBusy)
     }
+
+    @Test
+    fun `TP-6_55 (d) connectGoogle with meGoogleAndroid throwing GOOGLE_ACCOUNT_IN_USE - message error_google_account_in_use (Settings keeps one sentence, A-132)`() =
+        runTest {
+            coEvery { repository.meGoogleAndroid(any()) } throws failure("GOOGLE_ACCOUNT_IN_USE", 409)
+            val vm = viewModel()
+
+            vm.connectGoogle(activity, onMeUpdated)
+            advanceUntilIdle()
+
+            assertEquals(UiText(R.string.error_google_account_in_use), vm.state.message)
+        }
 
     @Test
     fun `TP-6_41 connectGoogle with the fake answering Cancelled - message google_cancelled, meGoogleAndroid not called`() = runTest {

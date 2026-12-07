@@ -1,6 +1,7 @@
 // F-212 InviteViewModel's Google sign-up (identity LLD §8.2's S-6 block, A-123; HLD J-1, J-2):
 // continueWithGoogle, the Google set-up mode (googleEmail, the ticket in memory), submit through
 // acceptInvitationWithGoogle, SIGNUP_TICKET_INVALID and backToJoin. TP-6.41's Invite rows, plus TP-6.41x.
+// TP-6.55 (a) to (c) and (e) (A-132): GOOGLE_ACCOUNT_IN_USE's own invitation text.
 // acceptInvitationWithGoogle's body is AuthRepositoryGoogleTest.
 // Setup: a MockK AuthRepository (preview, options, Google calls), the real OutboxOwnerGuard over a MockK
 // OutboxDao (empty) and relaxed MockK TokenStore and OutboxRepository, a FakeGoogleClient;
@@ -9,6 +10,8 @@
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 package com.budmon.app.identity
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.budmon.app.R
 import com.budmon.app.core.error.Operation
 import com.budmon.app.core.error.UiText
@@ -290,31 +293,75 @@ class InviteViewModelGoogleTest {
             coVerify(exactly = 0) { repository.commitSignIn(any()) }
         }
 
-    @Test
-    fun `TP-6_41x googleAndroid answering GOOGLE_ACCOUNT_IN_USE - formError that key's text (create), still Join`() = runTest {
-        val inUse = ApiError.Defined("GOOGLE_ACCOUNT_IN_USE", 409, null)
-        coEvery { repository.googleAndroid(any(), any()) } throws ApiException(inUse)
-        val vm = joined()
+    // ---- TP-6.55 (A-132): the invitation page's own "already used" text ----
 
-        vm.continueWithGoogle(activity)
-        advanceUntilIdle()
-
-        assertEquals(IdentityErrorMessages.forError(inUse, Operation.Create), vm.formError)
-        assertEquals(InviteState.Join(preview), vm.state)
+    /** R.string.invite_google_account_in_use, looked up by name so a missing string fails only these cases. */
+    private fun inviteInUse(): Int {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val id = context.resources.getIdentifier("invite_google_account_in_use", "string", context.packageName)
+        assertTrue("string invite_google_account_in_use exists", id != 0)
+        return id
     }
 
     @Test
-    fun `TP-6_41x submit in Google mode answering GOOGLE_ACCOUNT_IN_USE - Join with its message, googleEmail cleared`() = runTest {
-        val inUse = ApiError.Defined("GOOGLE_ACCOUNT_IN_USE", 409, null)
-        coEvery { repository.acceptInvitationWithGoogle(any(), any(), any(), any(), any(), any(), any()) } throws ApiException(inUse)
-        val vm = googleSetUp()
+    fun `TP-6_55 (a) continueWithGoogle with googleAndroid throwing GOOGLE_ACCOUNT_IN_USE - still Join, formError invite_google_account_in_use`() =
+        runTest {
+            coEvery { repository.googleAndroid(any(), any()) } throws failure("GOOGLE_ACCOUNT_IN_USE", 409)
+            val vm = joined()
 
-        vm.submit { }
-        advanceUntilIdle()
+            vm.continueWithGoogle(activity)
+            advanceUntilIdle()
 
-        assertEquals(InviteState.Join(preview), vm.state)
-        assertEquals(R.string.error_google_account_in_use, vm.formError?.resId)
-        assertNull(vm.googleEmail)
+            assertEquals(InviteState.Join(preview), vm.state)
+            assertEquals(UiText(inviteInUse()), vm.formError)
+            assertNull(vm.googleEmail)
+        }
+
+    @Test
+    fun `TP-6_55 (b) Google-mode submit with acceptInvitationWithGoogle throwing GOOGLE_ACCOUNT_IN_USE - Join, ticket and googleEmail cleared, formError invite_google_account_in_use`() =
+        runTest {
+            coEvery { repository.acceptInvitationWithGoogle(any(), any(), any(), any(), any(), any(), any()) } throws
+                failure("GOOGLE_ACCOUNT_IN_USE", 409)
+            val vm = googleSetUp()
+
+            vm.submit { }
+            advanceUntilIdle()
+
+            assertEquals(InviteState.Join(preview), vm.state)
+            assertEquals(UiText(inviteInUse()), vm.formError)
+            assertNull(vm.googleEmail)
+
+            // The ticket is gone: the password path runs next.
+            vm.usePassword()
+            advanceUntilIdle()
+            vm.password = "violet staircase umbrella"
+            vm.submit { }
+            advanceUntilIdle()
+            coVerify(exactly = 1) { repository.acceptInvitationWithGoogle(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { repository.acceptInvitation(any(), any(), any(), any(), any(), any(), "violet staircase umbrella") }
+        }
+
+    @Test
+    fun `TP-6_55 (c) Google-mode submit with acceptInvitationWithGoogle throwing GOOGLE_ACCOUNT_NOT_ALLOWED - formError error_google_account_not_allowed`() =
+        runTest {
+            coEvery { repository.acceptInvitationWithGoogle(any(), any(), any(), any(), any(), any(), any()) } throws
+                failure("GOOGLE_ACCOUNT_NOT_ALLOWED", 403)
+            val vm = googleSetUp()
+
+            vm.submit { }
+            advanceUntilIdle()
+
+            assertEquals(UiText(R.string.error_google_account_not_allowed), vm.formError)
+        }
+
+    @Test
+    fun `TP-6_55 (e) invite_google_account_in_use reads the two sentences`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        assertEquals(
+            "This Google account is already used by another account. Use a different Google account or a password.",
+            context.getString(inviteInUse()),
+        )
     }
 
     @Test
