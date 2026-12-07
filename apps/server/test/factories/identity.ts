@@ -27,14 +27,14 @@ let sequence = 0;
 
 const toDate = (i: Temporal.Instant): Date => new Date(i.epochMilliseconds);
 
-/** A user row with defaults (active, en, UTC, USD, allowance 3); `overrides` on top. */
+/** A user row with defaults (active, en, UTC, USD, theme system, allowance 3); `overrides` on top. */
 export async function userFactory(
   h: DbHandle,
   overrides: Partial<Omit<UserRow, "createdAt" | "lastActiveAt">> = {},
 ): Promise<UserRow> {
   sequence += 1;
   const id = overrides.id ?? ids.next();
-  const row: Omit<UserRow, "createdAt" | "lastActiveAt"> = {
+  const row: Parameters<typeof usersRepo.insert>[1] = {
     id,
     email: `user-${String(sequence)}-${id.slice(-12)}@example.invalid`,
     emailVerifiedAt: new Date(),

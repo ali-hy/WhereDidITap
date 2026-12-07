@@ -1,9 +1,9 @@
-// S-7 profile and preferences in the browser (identity LLD §8.1, F-152, F-159, F-163, A-24, A-51;
-// HLD J-9). TP-7.30, TP-7.32, TP-7.34, plus extra cases ending in "x".
+// S-7 profile and preferences in the browser (identity LLD §8.1, F-152, F-159, F-162, F-163, A-24,
+// A-51, A-140 to A-143; HLD J-9). TP-7.30, TP-7.32, TP-7.34, TP-7.38, plus extra cases ending in "x".
 // - Each test signs its own user up through the UI (a cookie session), then opens
 //   /settings/profile.
-// - Profile field labels aren't in §8.1's catalog, so fields are found by role and a
-//   case-insensitive label word (name, currency, time zone, language); see the slice report.
+// - Fields are found by their exact labels (A-140: set-up's texts); the currency dialog by A-141's
+//   title and buttons ("Change currency", confirmed by the owner).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import type { APIRequestContext, Locator } from "@playwright/test";
 import { toAccented } from "../../scripts/pseudoLocales.js";
@@ -28,13 +28,18 @@ import {
 
 const SAVED = "Saved.";
 const INVALID_CHARACTERS = "Remove the hidden characters from your name.";
-const ZONE_HINT_START = "Dates of existing transactions won't change. 'Today' will follow ";
 const PROFILE_PATH = "/api/v1/me/profile";
+const PAGE_NAME = "Profile & preferences";
 
-/** `text` as a pattern for the start of a longer text, tolerating ar-XB's marks. */
-function looseStart(text: string): RegExp {
-  const full = looseText(text).source;
-  return new RegExp(full.slice(0, full.lastIndexOf("$")));
+/** A-142: profile.timeZoneHint with `{zone}` as the zone ID. */
+const zoneHint = (zone: string): string =>
+  `Dates of existing transactions won't change. 'Today' will follow ${zone}.`;
+
+/** `text` as a whole-string pattern, ignoring RLMs and U+2066 to U+2069 anywhere (A-142). */
+function withoutMarks(text: string): RegExp {
+  const marks = "[\\u200f\\u2066-\\u2069]*";
+  const chars = Array.from(text).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${marks}${chars.join(marks)}${marks}$`);
 }
 
 /** `text` anywhere in a longer text, tolerating ar-XB's marks (for accessible descriptions). */
@@ -49,12 +54,18 @@ async function signedInUser(page: Page, request: APIRequestContext, name: string
 }
 
 const main = (page: Page): Locator => page.locator("main");
-const nameField = (page: Page): Locator => main(page).getByRole("textbox", { name: /name/i });
+// A-140: set-up's labels.
+const nameField = (page: Page): Locator =>
+  main(page).getByRole("textbox", { name: catalogText("Your name") });
 const currencyField = (page: Page): Locator =>
-  main(page).getByRole("combobox", { name: /currency/i });
-const zoneField = (page: Page): Locator => main(page).getByRole("combobox", { name: /time zone/i });
+  main(page).getByRole("combobox", { name: catalogText("Base currency") });
+const zoneField = (page: Page): Locator =>
+  main(page).getByRole("combobox", { name: catalogText("Time zone") });
 const languageField = (page: Page): Locator =>
-  main(page).getByRole("combobox", { name: /language/i });
+  main(page).getByRole("combobox", { name: catalogText("Language") });
+/** A-141: the currency dialog, titled "Base currency". */
+const currencyDialog = (page: Page): Locator =>
+  page.getByRole("alertdialog", { name: catalogText("Base currency") });
 const saveButton = (page: Page): Locator =>
   main(page).getByRole("button", { name: catalogText("Save changes") });
 const appearance = (page: Page): Locator =>
@@ -146,7 +157,7 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
     await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
     await saveButton(page).click();
 
-    const dialog = page.getByRole("alertdialog");
+    const dialog = currencyDialog(page);
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByText(
@@ -158,34 +169,35 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
     expect(posts.bodies).toEqual([]);
 
     const saved = page.waitForResponse(isPost(PROFILE_PATH));
-    await dialog
-      .getByRole("button")
-      .filter({ hasNotText: /Cancel/ })
-      .click();
+    await dialog.getByRole("button", { name: catalogText("Change currency") }).click();
     const answer = await saved;
 
     expect(answer.status(), await answer.text()).toBe(200);
-    expect(posts.bodies).toHaveLength(1);
-    expect(posts.bodies[0]).toMatchObject({ baseCurrency: code });
+    expect(posts.bodies).toEqual([{ baseCurrency: code }]);
     expect(((await answer.json()) as { baseCurrency: string }).baseCurrency).toBe(code);
     await expect(dialog).toBeHidden();
     await expectSuccessToast(page, SAVED);
   });
 
-  test("TP-7.30x: the currency dialog's Cancel sends nothing", async ({ page, request }) => {
+  test("TP-7.30x: the currency dialog's Cancel sends nothing, keeps the new code and returns focus to Save changes", async ({
+    page,
+    request,
+  }) => {
     await signedInUser(page, request, "Cancel Person");
     await openProfile(page);
     const posts = recordProfilePosts(page);
     const code = (await currencyField(page).inputValue()).startsWith("EUR") ? "GBP" : "EUR";
     await pick(currencyField(page), code);
     await saveButton(page).click();
-    const dialog = page.getByRole("alertdialog");
+    const dialog = currencyDialog(page);
     await expect(dialog).toBeVisible();
 
-    await dialog.getByRole("button", { name: /Cancel/ }).click();
+    await dialog.getByRole("button", { name: catalogText("Cancel") }).click();
 
     await expect(dialog).toBeHidden();
     expect(posts.bodies).toEqual([]);
+    await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
+    await expect(saveButton(page)).toBeFocused();
   });
 
   test("TP-7.30: change the language to en-XA → Save changes → <html lang='en-XA'> and the title t(app.documentTitle, { page: <h1> }) in en-XA, without a reload", async ({
@@ -219,7 +231,7 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
       .replace("{page}", page1)
       .replace("{appName}", "wDit");
     await expect.poll(() => page.title()).toBe(expected);
-    expect(await page.title()).not.toMatch(/[⁦-⁩]/);
+    expect(await page.title()).not.toMatch(/[\u2066-\u2069]/);
     await expectNotReloaded(page);
   });
 
@@ -234,7 +246,7 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
     await pick(zoneField(page), "Africa/Cairo");
     await expect(zoneField(page)).toHaveValue(/^Africa\/Cairo\b/);
 
-    const hint = main(page).getByText(new RegExp(`${looseStart(ZONE_HINT_START).source}.*Cairo`));
+    const hint = main(page).getByText(withoutMarks(zoneHint("Africa/Cairo")));
     await expect(hint).toBeVisible();
     expect(posts.bodies).toEqual([]);
 
@@ -243,7 +255,8 @@ test.describe("TP-7.30: profile and preferences (F-163; HLD J-9)", () => {
     const answer = await saved;
 
     expect(answer.status(), await answer.text()).toBe(200);
-    expect(posts.bodies[0]).toMatchObject({ timeZone: "Africa/Cairo" });
+    expect(posts.bodies).toEqual([{ timeZone: "Africa/Cairo" }]);
+    await expect(hint).toBeHidden();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expectSuccessToast(page, SAVED);
   });
@@ -436,5 +449,200 @@ test.describe("TP-7.34: a name with a control character (A-51, F-159, F-163)", (
     expect((await answered).status()).toBe(400);
 
     await expectInvalidCharacters(page, nameField(page));
+  });
+});
+
+/** The settings navigation (F-162). */
+const settingsNav = (page: Page): Locator =>
+  page.getByRole("navigation", { name: catalogText("Settings") });
+
+/** The zone ID at the start of the time-zone field's label (A-142: the label starts with it). */
+async function zoneIdShown(page: Page): Promise<string> {
+  const value = (await zoneField(page).inputValue()).replace(/[\u200f\u2066-\u2069]/g, "");
+  return value.split(" ")[0] ?? value;
+}
+
+/** Opens the combobox's list from its trigger button (named as the field), showing every option. */
+async function openList(page: Page, label: string): Promise<Locator> {
+  await main(page)
+    .getByRole("button", { name: catalogText(label) })
+    .click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  return listbox.getByRole("option");
+}
+
+/** `codes` labelled as A-143 says: Intl.DisplayNames in the page's locale, the code as fallback. */
+async function languageLabels(page: Page, codes: readonly string[]): Promise<string[]> {
+  return page.evaluate(
+    (list) =>
+      list.map(
+        (code) =>
+          new Intl.DisplayNames([document.documentElement.lang], { type: "language" }).of(code) ??
+          code,
+      ),
+    [...codes],
+  );
+}
+
+/** F-59's locales, as the API answers them. */
+async function signUpLocales(request: APIRequestContext): Promise<string[]> {
+  const answer = await request.get("/api/v1/auth/sign-up-options", { headers: WEB_CLIENT });
+  expect(answer.status(), await answer.text()).toBe(200);
+  return ((await answer.json()) as { locales: string[] }).locales;
+}
+
+test.describe("TP-7.38: the profile page's texts, way in, zone hint, dialog and language list (A-140 to A-143)", () => {
+  test("TP-7.38 (a): the settings nav lists 'Profile & preferences' then 'Sign-in & security'; the first opens /settings/profile with the h1 and the title 'Profile & preferences – wDit'", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Nav Person");
+    await page.goto("/settings");
+    await expect(main(page).locator("h1")).toHaveText(looseText("Settings"));
+    const links = settingsNav(page).getByRole("link");
+
+    await expect(links.nth(0)).toHaveAccessibleName(catalogText(PAGE_NAME));
+    await expect(links.nth(1)).toHaveAccessibleName(catalogText("Sign-in & security"));
+    await links.nth(0).click();
+
+    await expect(page).toHaveURL((u) => u.pathname === "/settings/profile");
+    await expect(main(page).locator("h1")).toHaveText(looseText(PAGE_NAME));
+    await expect(main(page).locator("h1")).toHaveCount(1);
+    await expect
+      .poll(async () => (await page.title()).replaceAll("\u200f", ""))
+      .toBe(`${PAGE_NAME} – wDit`);
+    expect(await page.title()).not.toMatch(/[\u2066-\u2069]/);
+    await expect(nameField(page)).toBeVisible();
+  });
+
+  test("TP-7.38 (b): the form - a textbox 'Your name', comboboxes 'Base currency', 'Time zone', 'Language'; 'Email', the email in <bdi dir=ltr> and the note; no email textbox", async ({
+    page,
+    request,
+  }) => {
+    const { email, name } = await signedInUser(page, request, "Form Person");
+    await openProfile(page);
+
+    await expect(nameField(page)).toHaveValue(name);
+    await expect(currencyField(page)).toBeVisible();
+    await expect(zoneField(page)).toBeVisible();
+    await expect(languageField(page)).toBeVisible();
+    await expect(main(page).getByText(catalogText("Email"), { exact: true })).toBeVisible();
+    const address = main(page).locator('bdi[dir="ltr"]').filter({ hasText: email });
+    await expect(address).toHaveCount(1);
+    await expect(address).toHaveText(email);
+    await expect(
+      main(page).getByText(looseText("Contact the administrator to change your email.")),
+    ).toBeVisible();
+    await expect(main(page).getByRole("textbox", { name: /email/i })).toHaveCount(0);
+    const inputsWithEmail = await main(page)
+      .locator("input, textarea")
+      .evaluateAll(
+        (els, value) => els.filter((el) => (el as HTMLInputElement).value === value).length,
+        email,
+      );
+    expect(inputsWithEmail).toBe(0);
+  });
+
+  test("TP-7.38 (c): picking Africa/Cairo gives the Time zone combobox exactly the hint naming Africa/Cairo (no offset); picking the user's zone again removes it", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Hint Person");
+    await openProfile(page);
+    const ownLabel = await zoneField(page).inputValue();
+    const own = await zoneIdShown(page);
+    const target = own === "Africa/Cairo" ? "Asia/Tokyo" : "Africa/Cairo";
+    await expect(zoneField(page)).toHaveAccessibleDescription("");
+
+    await pick(zoneField(page), target);
+
+    await expect(zoneField(page)).toHaveValue(new RegExp(`^${target}\\b`));
+    await expect(zoneField(page)).toHaveAccessibleDescription(withoutMarks(zoneHint(target)));
+
+    const options = await openList(page, "Time zone");
+    await options.filter({ hasText: ownLabel }).first().click();
+
+    await expect(zoneField(page)).toHaveValue(ownLabel);
+    await expect(zoneField(page)).toHaveAccessibleDescription("");
+    await expect(main(page).getByText(/'Today' will follow/)).toHaveCount(0);
+  });
+
+  test("TP-7.38 (d): another currency → Save changes opens an alertdialog named 'Base currency' with the confirmation text, 'Change currency' then 'Cancel'; Escape closes it, nothing is sent, the new code stays and focus is on Save changes", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Escape Person");
+    await openProfile(page);
+    const posts = recordProfilePosts(page);
+    const code = (await currencyField(page).inputValue()).startsWith("EUR") ? "GBP" : "EUR";
+    await pick(currencyField(page), code);
+
+    await saveButton(page).click();
+
+    const dialog = currencyDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByText(
+        looseText(
+          `Change base currency to ${code}? Totals and budgets will be shown in ${code}. Your accounts keep their own currencies.`,
+        ),
+      ),
+    ).toBeVisible();
+    const confirm = dialog.getByRole("button", { name: catalogText("Change currency") });
+    const cancel = dialog.getByRole("button", { name: catalogText("Cancel") });
+    await expect(confirm).toBeVisible();
+    await expect(cancel).toBeVisible();
+    const order = await dialog
+      .getByRole("button")
+      .evaluateAll((els) =>
+        els.map((el) => el.textContent.replace(/[\u200f\u2066-\u2069]/g, "").trim()),
+      );
+    expect(order.indexOf("Change currency")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("Change currency")).toBeLessThan(order.indexOf("Cancel"));
+
+    await page.keyboard.press("Escape");
+
+    await expect(dialog).toBeHidden();
+    expect(posts.bodies).toEqual([]);
+    await expect(currencyField(page)).toHaveValue(new RegExp(`^${code}\\b`));
+    await expect(saveButton(page)).toBeFocused();
+    await expect(saveButton(page)).toBeEnabled();
+  });
+
+  test("TP-7.38 (e): the Language list has one option per F-59 locale, in F-59's order, labelled with Intl.DisplayNames in the page's locale", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Languages Person");
+    const locales = await signUpLocales(request);
+    await openProfile(page);
+    const labels = await languageLabels(page, locales);
+
+    const options = await openList(page, "Language");
+
+    await expect(options).toHaveCount(locales.length);
+    expect((await options.allTextContents()).map((t) => t.trim())).toEqual(labels);
+  });
+
+  test("TP-7.38 (f): with sign-up options listing only en-XA, the field still shows the user's language and the list is en-XA's label then the user's", async ({
+    page,
+    request,
+  }) => {
+    await signedInUser(page, request, "Appended Person");
+    await page.route("**/api/v1/auth/sign-up-options", async (route) => {
+      const answer = await route.fetch();
+      const body = (await answer.json()) as Record<string, unknown>;
+      await route.fulfill({ response: answer, json: { ...body, locales: ["en-XA"] } });
+    });
+    await openProfile(page);
+    const own = await page.evaluate(() => document.documentElement.lang);
+    const [xa = "", mine = ""] = await languageLabels(page, ["en-XA", own]);
+    if (own === "en") expect(mine).toBe("English");
+
+    await expect(languageField(page)).toHaveValue(mine);
+    const options = await openList(page, "Language");
+
+    expect((await options.allTextContents()).map((t) => t.trim())).toEqual([xa, mine]);
   });
 });

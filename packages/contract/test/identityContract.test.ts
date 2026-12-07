@@ -43,7 +43,7 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
     expect(await emitOpenapi()).toBe(readFileSync(path.join(PACKAGE_DIR, "openapi.json"), "utf8"));
   });
 
-  it("TP-0.25 (S-6): the document has S-1's, S-3's, S-4's, S-5's and S-6's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
+  it("TP-0.25 (S-7): the document has S-1's, S-3's, S-4's, S-5's, S-6's and S-7's procedures, and API_MINOR stays 1 (one bump for the module's pull request)", async () => {
     const document = JSON.parse(await emitOpenapi()) as {
       paths: Record<string, Record<string, { operationId?: string }>>;
       info: { version: string };
@@ -98,6 +98,8 @@ describe("TP-0.25: the contract with identity's S-0 part", () => {
         "POST /me/google/nonce me.googleNonce",
         "POST /me/google/android me.googleAndroid",
         "POST /me/google/disconnect me.disconnectGoogle",
+        // S-7
+        "POST /me/profile me.updateProfile",
       ].sort(),
     );
     expect(API_MINOR).toBe(1);
@@ -405,13 +407,14 @@ describe("TP-0.25x: §5.1's shared schemas", () => {
     expect(ok(GoogleResult, { status: "linked" })).toBe(false);
   });
 
-  it("TP-0.25x: MeSchema accepts a full profile and refuses a bad currency or status", () => {
+  it("TP-0.25x: MeSchema accepts a full profile and refuses a bad currency, status or theme", () => {
     const me = {
       id: UUID,
       email: "mona@example.com",
       displayName: "Mona",
       locale: "en",
       timeZone: "Africa/Cairo",
+      theme: "system",
       baseCurrency: "EGP",
       status: "active",
       deletionScheduledFor: null,
@@ -426,6 +429,9 @@ describe("TP-0.25x: §5.1's shared schemas", () => {
     expect(ok(MeSchema, me)).toBe(true);
     expect(ok(MeSchema, { ...me, baseCurrency: "EG" })).toBe(false);
     expect(ok(MeSchema, { ...me, status: "deleted" })).toBe(false);
+    expect(ok(MeSchema, { ...me, theme: "purple" })).toBe(false);
+    const withoutTheme = Object.fromEntries(Object.entries(me).filter(([key]) => key !== "theme"));
+    expect(ok(MeSchema, withoutTheme)).toBe(false);
   });
 
   it("TP-0.25x: ProfilePatch fields are optional and bounded", () => {
@@ -435,6 +441,8 @@ describe("TP-0.25x: §5.1's shared schemas", () => {
     expect(ok(ProfilePatch, { locale: "x".repeat(36) })).toBe(false);
     expect(ok(ProfilePatch, { timeZone: "x".repeat(65) })).toBe(false);
     expect(ok(ProfilePatch, { baseCurrency: "USDX" })).toBe(false);
+    expect(ok(ProfilePatch, { theme: "dark" })).toBe(true);
+    expect(ok(ProfilePatch, { theme: "purple" })).toBe(false);
   });
 });
 

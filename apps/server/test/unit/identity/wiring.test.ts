@@ -1,5 +1,5 @@
 // Identity's wiring into the platform's composition points (identity LLD §1.1, A-26, A-202). TP-0.32's
-// static (U) half with S-6's expectations; the container half is in
+// static (U) half with S-7's expectations; the container half is in
 // test/integration/identity/wiring.test.ts.
 import { contract } from "@budmon/contract";
 import { describe, expect, it } from "vitest";
@@ -22,13 +22,13 @@ const PLATFORM_TABLES = [
   "rate_limit_counters",
 ];
 
-describe("TP-0.32 (U): the wiring points, as of S-6", () => {
+describe("TP-0.32 (U): the wiring points, as of S-7", () => {
   it("TP-0.32 (S-1): appRouter and the contract have meta plus identity's auth, me and invitations", () => {
     expect(Object.keys(appRouter).sort()).toEqual(["auth", "invitations", "me", "meta"]);
     expect(Object.keys(contract).sort()).toEqual(["auth", "invitations", "me", "meta"]);
   });
 
-  it("TP-0.32 (S-6): identityRouter has S-1's, S-3's, S-4's, S-5's and S-6's procedures", () => {
+  it("TP-0.32 (S-7): identityRouter has S-1's, S-3's, S-4's, S-5's, S-6's and S-7's procedures", () => {
     const procedures = Object.entries(identityRouter as Record<string, object>)
       .flatMap(([group, router]) => Object.keys(router).map((name) => `${group}.${name}`))
       .sort();
@@ -73,6 +73,8 @@ describe("TP-0.32 (U): the wiring points, as of S-6", () => {
         "me.googleNonce",
         "me.googleAndroid",
         "me.disconnectGoogle",
+        // S-7
+        "me.updateProfile",
       ].sort(),
     );
   });

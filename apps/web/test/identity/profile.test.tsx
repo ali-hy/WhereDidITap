@@ -3,7 +3,8 @@
 //   every `me` load (the device cache `localStorage["budmon.theme"]` and `<html data-mode>`), and
 //   leaves the cache when `me` goes away (sign-out). TP-7.32's unit part, as TP-7.32x.
 // - The catalog's S-7 texts (en.json): the profile page's texts (TP-7.30x), A-24's appearance labels
-//   (TP-7.32x) and A-51's name message (TP-7.34x).
+//   (TP-7.32x), A-51's name message (TP-7.34x), and A-140's page name and A-141's confirm button
+//   (TP-7.38x).
 // IDs ending in "x" are test-architect additions, not LLD test-plan IDs.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -153,7 +154,7 @@ describe("TP-7.32x: SessionProvider applies me.theme on every me load (F-152, A-
   });
 });
 
-describe("TP-7.30x, TP-7.32x and TP-7.34x: S-7's catalog texts (§8.1)", () => {
+describe("TP-7.30x, TP-7.32x, TP-7.34x and TP-7.38x: S-7's catalog texts (§8.1, A-140, A-141)", () => {
   it.each([
     ["TP-7.34x", "profile.name.invalidCharacters", "Remove the hidden characters from your name."],
     ["TP-7.32x", "profile.theme.label", "Appearance"],
@@ -174,6 +175,8 @@ describe("TP-7.30x, TP-7.32x and TP-7.34x: S-7's catalog texts (§8.1)", () => {
       "profile.timeZoneHint",
       "Dates of existing transactions won't change. 'Today' will follow {zone}.",
     ],
+    ["TP-7.38x", "profile.currencyChange", "Change currency"],
+    ["TP-7.38x", "settings.profile", "Profile & preferences"],
   ])("%s: %s is %j", (_tp, id, text) => {
     expect(EN[id]).toBe(text);
   });
